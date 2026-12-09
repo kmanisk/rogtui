@@ -66,21 +66,21 @@ pub fn detect_display() -> String {
             }
         }
     }
-    "1920×1200 · 165 Hz".to_string()
+    "Unknown".to_string()
 }
 
 pub fn detect_kernel() -> String {
     if let Ok(k) = std::fs::read_to_string("/proc/sys/kernel/osrelease") {
         k.trim().to_string()
     } else {
-        "7.2.11-1-cachyos".to_string()
+        "Unknown".to_string()
     }
 }
 
 pub fn detect_arch() -> &'static str {
     #[cfg(target_arch = "x86_64")]
     {
-        "x86_64-v3"
+        "x86_64"
     }
     #[cfg(target_arch = "aarch64")]
     {
@@ -106,7 +106,7 @@ pub fn detect_model() -> String {
     let p = std::fs::read_to_string("/sys/class/dmi/id/product_name").unwrap_or_default();
     let p = p.trim();
     if p.is_empty() {
-        "ASUS TUF Gaming F16 FX608JH".to_string()
+        "Unknown model".to_string()
     } else {
         p.split('_').next().unwrap_or(p).to_string()
     }
@@ -115,7 +115,7 @@ pub fn detect_model() -> String {
 pub fn detect_bios() -> String {
     std::fs::read_to_string("/sys/class/dmi/id/bios_version")
         .map(|s| s.trim().to_string())
-        .unwrap_or_else(|_| "FX608JH.304".to_string())
+        .unwrap_or_else(|_| "Unknown".to_string())
 }
 
 pub fn detect_cpu() -> String {
@@ -133,7 +133,7 @@ pub fn detect_cpu() -> String {
             }
         }
     }
-    "13th Gen Intel Core i5-13450HX".to_string()
+    "Unknown processor".to_string()
 }
 
 pub fn detect_gpu() -> String {
@@ -152,7 +152,7 @@ pub fn detect_gpu() -> String {
             }
         }
     }
-    "NVIDIA GeForce RTX 5050 Mobile".to_string()
+    "Unknown graphics device".to_string()
 }
 
 pub fn detect_ram() -> String {
@@ -207,6 +207,18 @@ pub fn format_gpu_mode(mode: GpuMode) -> &'static str {
     }
 }
 
+pub fn available_system_rows<B: Backend>(app: &AppState<B>) -> Vec<usize> {
+    let mut rows = Vec::with_capacity(3);
+    if app.sensors.panel_overdrive.is_some() {
+        rows.push(0);
+    }
+    if app.sensors.screen_auto_brightness.is_some() {
+        rows.push(1);
+    }
+    rows.push(2);
+    rows
+}
+
 pub fn render_system<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
     let theme = &app.theme;
     let width = area.width as usize;
@@ -223,16 +235,16 @@ pub fn render_system<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
     lines.push(section_rule("Display", width, theme));
 
     // Row 0: Panel Overdrive
-    let overdrive = app.sensors.panel_overdrive.unwrap_or(true);
-    let od_spans = toggle_widget(overdrive, app.system_selected_row == 0, theme);
-    lines.push(label_value_row(
-        "Panel overdrive",
-        od_spans,
-        app.system_selected_row == 0,
-        label_width,
-        theme,
-    ));
-
+    if let Some(overdrive) = app.sensors.panel_overdrive {
+        let od_spans = toggle_widget(overdrive, app.system_selected_row == 0, theme);
+        lines.push(label_value_row(
+            "Panel overdrive",
+            od_spans,
+            app.system_selected_row == 0,
+            label_width,
+            theme,
+        ));
+    }
     let has_auto_bright = app.sensors.screen_auto_brightness.is_some();
     if has_auto_bright {
         let auto_bright = app.sensors.screen_auto_brightness.unwrap_or(false);
@@ -277,7 +289,7 @@ pub fn render_system<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
     // -------------------------------------------------------------------------
     lines.push(section_rule("Diagnostics", width, theme));
 
-    let export_row_idx = if has_auto_bright { 2 } else { 1 };
+    let export_row_idx = 2;
     let export_spans = vec![Span::styled(
         "[ Run ↵ ]",
         if app.system_selected_row == export_row_idx {

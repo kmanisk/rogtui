@@ -32,6 +32,7 @@ struct MockState {
 
 pub struct MockBackend {
     state: Mutex<MockState>,
+    capabilities: Mutex<super::capabilities::HardwareCapabilities>,
 }
 
 impl Default for MockBackend {
@@ -41,6 +42,12 @@ impl Default for MockBackend {
 }
 
 impl MockBackend {
+    pub fn with_capabilities(capabilities: super::capabilities::HardwareCapabilities) -> Self {
+        let backend = Self::new();
+        *backend.capabilities.lock().unwrap() = capabilities;
+        backend
+    }
+
     pub fn new() -> Self {
         let default_curves = vec![
             FanCurve::new(
@@ -167,6 +174,7 @@ impl MockBackend {
         };
 
         Self {
+            capabilities: Mutex::new(super::capabilities::HardwareCapabilities::mock()),
             state: Mutex::new(MockState {
                 platform_profile: PlatformProfile::Balanced,
                 profile_ac: PlatformProfile::Performance,
@@ -494,23 +502,31 @@ impl Backend for MockBackend {
         Ok(lock.sensors.clone())
     }
 
-    async fn get_slash_supported(&self) -> anyhow::Result<bool> {
-        Ok(false)
+    async fn hardware_capabilities(
+        &self,
+    ) -> anyhow::Result<super::capabilities::HardwareCapabilities> {
+        Ok(self.capabilities.lock().unwrap().clone())
     }
-
-    async fn get_slash_mode(&self) -> anyhow::Result<String> {
-        Ok("Static".to_string())
-    }
-
-    async fn set_slash_mode(&self, _mode: &str) -> anyhow::Result<()> {
-        Ok(())
-    }
-
-    async fn get_slash_brightness(&self) -> anyhow::Result<u32> {
-        Ok(2)
-    }
-
-    async fn set_slash_brightness(&self, _level: u32) -> anyhow::Result<()> {
-        Ok(())
+    async fn set_lid_control(
+        &self,
+        control: &super::capabilities::LidControl,
+        value: super::capabilities::LidValue,
+    ) -> anyhow::Result<super::capabilities::LidValue> {
+        let mut caps = self.capabilities.lock().unwrap();
+        let found = caps
+            .lid_controls
+            .iter_mut()
+            .find(|c| {
+                c.path == control.path
+                    && c.interface == control.interface
+                    && c.property == control.property
+            })
+            .ok_or_else(|| anyhow::anyhow!("Unsupported simulated lid control"))?;
+        anyhow::ensure!(
+            std::mem::discriminant(&found.value) == std::mem::discriminant(&value),
+            "Wrong value type"
+        );
+        found.value = value.clone();
+        Ok(value)
     }
 }

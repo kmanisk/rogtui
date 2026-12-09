@@ -1,3 +1,4 @@
+use super::capabilities::{HardwareCapabilities, LidControl, LidValue};
 use std::fs;
 use zbus::proxy;
 
@@ -212,12 +213,14 @@ pub struct RealBackend {
     conn: zbus::Connection,
     platform: PlatformProxy<'static>,
     fan_curves: FanCurvesProxy<'static>,
-    aura: AuraProxy<'static>,
+    aura: Option<AuraProxy<'static>>,
+    capabilities: HardwareCapabilities,
     supergfx: SuperGfxProxy<'static>,
     armoury_nodes: Vec<String>,
     cpu_prev_stat: std::sync::Mutex<Option<(u64, u64)>>,
     rapl_prev_stat: std::sync::Mutex<Option<(u64, std::time::Instant)>>,
     nvml: crate::backend::nvml::NvmlReader,
+    dgpu_name: std::sync::OnceLock<String>,
 }
 
 pub fn is_ac_online() -> bool {
@@ -246,22 +249,25 @@ impl RealBackend {
         let conn = zbus::Connection::system().await?;
         let platform = PlatformProxy::new(&conn).await?;
         let fan_curves = FanCurvesProxy::new(&conn).await?;
-        let aura = AuraProxy::new(&conn).await?;
+        let manager = zbus::fdo::ObjectManagerProxy::builder(&conn)
+            .destination("xyz.ljones.Asusd")?
+            .path("/")?
+            .build()
+            .await?;
+        let objects = manager.get_managed_objects().await?;
+        let capabilities = HardwareCapabilities::discover(&objects);
+        let aura = if let Some(path) = &capabilities.aura_path {
+            Some(
+                AuraProxy::builder(&conn)
+                    .path(path.clone())?
+                    .build()
+                    .await?,
+            )
+        } else {
+            None
+        };
         let supergfx = SuperGfxProxy::new(&conn).await?;
-
-        let armoury_nodes = vec![
-            "charge_mode".to_string(),
-            "panel_overdrive".to_string(),
-            "dgpu_disable".to_string(),
-            "gpu_mux_mode".to_string(),
-            "screen_auto_brightness".to_string(),
-            "nv_base_tgp".to_string(),
-            "nv_dynamic_boost".to_string(),
-            "nv_temp_target".to_string(),
-            "nv_tgp".to_string(),
-            "ppt_pl1_spl".to_string(),
-            "ppt_pl2_sppt".to_string(),
-        ];
+        let armoury_nodes = capabilities.armoury_nodes.clone();
 
         let nvml = crate::backend::nvml::NvmlReader::new();
 
@@ -270,12 +276,20 @@ impl RealBackend {
             platform,
             fan_curves,
             aura,
+            capabilities,
             supergfx,
             armoury_nodes,
             cpu_prev_stat: std::sync::Mutex::new(None),
             rapl_prev_stat: std::sync::Mutex::new(None),
             nvml,
+            dgpu_name: std::sync::OnceLock::new(),
         })
+    }
+
+    fn aura(&self) -> anyhow::Result<&AuraProxy<'static>> {
+        self.aura
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("No unambiguous Aura keyboard interface"))
     }
 
     pub fn connection(&self) -> &zbus::Connection {
@@ -285,6 +299,13 @@ impl RealBackend {
     /// Read only the properties needed by the telemetry UI. Disabling the
     /// proxy cache avoids fetching every property for a short-lived proxy.
     async fn read_armoury_toggle(&self, path: &'static str) -> Option<bool> {
+        if !self
+            .armoury_nodes
+            .iter()
+            .any(|node| path.ends_with(&format!("/{node}")))
+        {
+            return None;
+        }
         let proxy = AsusArmouryProxy::builder(&self.conn)
             .path(path)
             .ok()?
@@ -297,8 +318,11 @@ impl RealBackend {
             return None;
         }
 
-        // Match the existing Armoury snapshot's fallback for a failed read.
-        Some(proxy.current_value().await.unwrap_or(-1) == 1)
+        match proxy.current_value().await.ok()? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
     }
 }
 
@@ -320,7 +344,11 @@ impl super::Backend for RealBackend {
 
     async fn get_platform_profile_choices(&self) -> anyhow::Result<Vec<PlatformProfile>> {
         let raw = self.platform.platform_profile_choices().await?;
-        Ok(raw.into_iter().map(PlatformProfile::from_u32).collect())
+        Ok(raw
+            .into_iter()
+            .filter(|&v| v <= 3)
+            .map(PlatformProfile::from_u32)
+            .collect())
     }
 
     async fn get_profile_ac(&self) -> anyhow::Result<PlatformProfile> {
@@ -452,25 +480,33 @@ impl super::Backend for RealBackend {
     }
 
     async fn get_aura_brightness(&self) -> anyhow::Result<u32> {
-        Ok(self.aura.brightness().await?)
+        Ok(self.aura()?.brightness().await?)
     }
 
     async fn set_aura_brightness(&self, level: u32) -> anyhow::Result<()> {
-        self.aura.set_brightness(level).await?;
+        anyhow::ensure!(
+            self.capabilities.aura_brightness.contains(&level),
+            "Unsupported Aura brightness"
+        );
+        self.aura()?.set_brightness(level).await?;
         Ok(())
     }
 
     async fn get_aura_mode(&self) -> anyhow::Result<u32> {
-        Ok(self.aura.led_mode().await?)
+        Ok(self.aura()?.led_mode().await?)
     }
 
     async fn set_aura_mode(&self, mode: u32) -> anyhow::Result<()> {
-        self.aura.set_led_mode(mode).await?;
+        anyhow::ensure!(
+            self.capabilities.firmware_mode_supported(mode),
+            "Unsupported Aura mode"
+        );
+        self.aura()?.set_led_mode(mode).await?;
         Ok(())
     }
 
     async fn get_aura_mode_data(&self) -> anyhow::Result<AuraModeData> {
-        let (mode, zone, c1, c2, speed, dir) = self.aura.led_mode_data().await?;
+        let (mode, zone, c1, c2, speed, dir) = self.aura()?.led_mode_data().await?;
         Ok(AuraModeData {
             mode,
             zone,
@@ -482,6 +518,10 @@ impl super::Backend for RealBackend {
     }
 
     async fn set_aura_mode_data(&self, data: &AuraModeData) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.capabilities.firmware_mode_supported(data.mode),
+            "Unsupported Aura mode"
+        );
         let speed = match data.speed.to_ascii_lowercase().as_str() {
             "low" => "Low".to_string(),
             "high" => "High".to_string(),
@@ -499,13 +539,13 @@ impl super::Backend for RealBackend {
             speed,
             direction,
         );
-        self.aura.set_led_mode_data(raw).await?;
+        self.aura()?.set_led_mode_data(raw).await?;
         Ok(())
     }
 
     async fn get_aura_power(&self) -> anyhow::Result<AuraPowerState> {
-        let (zones,) = self.aura.led_power().await?;
-        if let Some((_zone, boot, awake, sleep, shutdown)) = zones.into_iter().next() {
+        let (zones,) = self.aura()?.led_power().await?;
+        if let Some((_zone, boot, awake, sleep, shutdown)) = zones.into_iter().find(|z| z.0 == 1) {
             Ok(AuraPowerState {
                 boot,
                 awake,
@@ -523,20 +563,29 @@ impl super::Backend for RealBackend {
     }
 
     async fn set_aura_power(&self, power: &AuraPowerState) -> anyhow::Result<()> {
-        let val: AuraPowerRaw = (vec![(
-            1,
-            power.boot,
-            power.awake,
-            power.sleep,
-            power.shutdown,
-        )],);
-        self.aura.set_led_power(val).await?;
+        anyhow::ensure!(
+            self.capabilities.aura_power,
+            "Keyboard power zone unavailable"
+        );
+        let (mut zones,) = self.aura()?.led_power().await?;
+        let zone = zones
+            .iter_mut()
+            .find(|z| z.0 == 1)
+            .ok_or_else(|| anyhow::anyhow!("Keyboard power zone unavailable"))?;
+        *zone = (1, power.boot, power.awake, power.sleep, power.shutdown);
+        self.aura()?.set_led_power((zones,)).await?;
         Ok(())
     }
 
     async fn write_volatile_rgb(&self, color: RgbColor) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.capabilities.keyboard_available() && self.capabilities.firmware_mode_supported(0),
+            "Static RGB is unavailable"
+        );
         const SYSFS_PATH: &str = "/sys/class/leds/asus::kbd_backlight/kbd_rgb_mode";
-        if std::path::Path::new(SYSFS_PATH).exists() {
+        if self.capabilities.aura_path.as_deref() == Some("/xyz/ljones/aura/tuf")
+            && std::path::Path::new(SYSFS_PATH).exists()
+        {
             let payload = format!("0 0 {} {} {} 1\n", color.r, color.g, color.b);
             match std::fs::write(SYSFS_PATH, payload.as_bytes()) {
                 Ok(()) => return Ok(()),
@@ -575,17 +624,21 @@ impl super::Backend for RealBackend {
             "Med".to_string(),
             "Right".to_string(),
         );
-        let _ = self.aura.set_led_mode(0).await;
-        self.aura.set_led_mode_data(raw).await?;
+        let _ = self.aura()?.set_led_mode(0).await;
+        self.aura()?.set_led_mode_data(raw).await?;
         Ok(())
     }
 
     async fn get_multizone_supported(&self) -> anyhow::Result<bool> {
-        let dev_type = self.aura.device_type().await.unwrap_or(0);
+        let dev_type = self.aura()?.device_type().await.unwrap_or(0);
         if dev_type == 2 {
             return Ok(false); // TUF is single-zone only
         }
-        let zones = self.aura.supported_basic_zones().await.unwrap_or_default();
+        let zones = self
+            .aura()?
+            .supported_basic_zones()
+            .await
+            .unwrap_or_default();
         Ok(zones.len() > 1)
     }
 
@@ -634,6 +687,9 @@ impl super::Backend for RealBackend {
 
             let available_attrs = proxy.available_attrs().await.unwrap_or_default();
             let is_available = available_attrs.iter().any(|s| s == "current_value");
+            if !is_available {
+                continue;
+            }
 
             let current_value = if is_available {
                 proxy.current_value().await.unwrap_or(-1)
@@ -641,6 +697,9 @@ impl super::Backend for RealBackend {
                 -1
             };
 
+            if current_value < 0 {
+                continue;
+            }
             let default_value = proxy.default_value().await.unwrap_or(-1);
             let min_value = proxy.min_value().await.unwrap_or(-1);
             let max_value = proxy.max_value().await.unwrap_or(-1);
@@ -692,6 +751,10 @@ impl super::Backend for RealBackend {
     }
 
     async fn set_armoury_attribute(&self, node_name: &str, value: i32) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.armoury_nodes.iter().any(|n| n == node_name),
+            "Unknown Armoury attribute"
+        );
         let path = format!("/xyz/ljones/asus_armoury/{node_name}");
         let proxy = AsusArmouryProxy::builder(&self.conn)
             .path(path)?
@@ -705,6 +768,10 @@ impl super::Backend for RealBackend {
     }
 
     async fn restore_armoury_default(&self, node_name: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.armoury_nodes.iter().any(|n| n == node_name),
+            "Unknown Armoury attribute"
+        );
         let path = format!("/xyz/ljones/asus_armoury/{node_name}");
         let proxy = AsusArmouryProxy::builder(&self.conn)
             .path(path)?
@@ -928,7 +995,7 @@ impl super::Backend for RealBackend {
         }
 
         // 8. Dynamic dGPU Discovery: vendor 0x10de, class prefix 0x03 under /sys/bus/pci/devices
-        sensors.dgpu_name = "NVIDIA GeForce RTX 5050 Mobile".to_string();
+        sensors.dgpu_name.clear();
         let mut dgpu_found = false;
         if let Ok(entries) = fs::read_dir("/sys/bus/pci/devices") {
             for entry in entries.flatten() {
@@ -946,6 +1013,18 @@ impl super::Backend for RealBackend {
                         let status_clean = runtime_status.trim();
                         sensors.dgpu_power_state = status_clean.to_string();
 
+                        // Query the model once only while the GPU is active.
+                        if status_clean == "active" && self.dgpu_name.get().is_none() {
+                            let name = crate::ui::system::detect_gpu();
+                            if name != "Unknown graphics device" {
+                                let _ = self.dgpu_name.set(name);
+                            }
+                        }
+                        sensors.dgpu_name = self
+                            .dgpu_name
+                            .get()
+                            .cloned()
+                            .unwrap_or_else(|| "NVIDIA GPU".into());
                         if status_clean == "active" {
                             // Discrete GPU is active: safe to read without waking D3cold
                             let (gpu_temp, gpu_util, gpu_power) = self.nvml.query_gpu_metrics();
@@ -1011,61 +1090,59 @@ impl super::Backend for RealBackend {
         Ok(sensors)
     }
 
-    async fn get_slash_supported(&self) -> anyhow::Result<bool> {
-        Ok(std::path::Path::new("/sys/devices/platform/asus-nb-wmi/leds/asus::slash").exists())
+    async fn hardware_capabilities(&self) -> anyhow::Result<HardwareCapabilities> {
+        Ok(self.capabilities.clone())
     }
 
-    async fn get_slash_mode(&self) -> anyhow::Result<String> {
-        let out = tokio::process::Command::new("asusctl")
-            .args(["slash", "get"])
-            .output()
-            .await;
-        if let Ok(output) = out {
-            let s = String::from_utf8_lossy(&output.stdout);
-            for line in s.lines() {
-                if let Some((_, mode)) = line.split_once(':') {
-                    return Ok(mode.trim().to_string());
-                }
+    async fn set_lid_control(
+        &self,
+        control: &LidControl,
+        value: LidValue,
+    ) -> anyhow::Result<LidValue> {
+        anyhow::ensure!(
+            self.capabilities
+                .lid_controls
+                .iter()
+                .any(|c| c.path == control.path
+                    && c.interface == control.interface
+                    && c.property == control.property
+                    && std::mem::discriminant(&c.value) == std::mem::discriminant(&value)),
+            "Undiscovered or invalid lid control"
+        );
+        let proxy = zbus::proxy::Builder::<zbus::Proxy>::new(&self.conn)
+            .destination("xyz.ljones.Asusd")?
+            .path(control.path.as_str())?
+            .interface(control.interface)?
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()
+            .await?;
+        let property = control.property;
+        Ok(match value {
+            LidValue::Toggle(v) => {
+                proxy.set_property(property, v).await?;
+                LidValue::Toggle(proxy.get_property(property).await?)
             }
-        }
-        Ok("Static".to_string())
-    }
-
-    async fn set_slash_mode(&self, mode: &str) -> anyhow::Result<()> {
-        if mode.eq_ignore_ascii_case("off") {
-            let _ = tokio::process::Command::new("asusctl")
-                .args(["slash", "--disable"])
-                .output()
-                .await;
-        } else {
-            let _ = tokio::process::Command::new("asusctl")
-                .args(["slash", "--enable"])
-                .output()
-                .await;
-            let _ = tokio::process::Command::new("asusctl")
-                .args(["slash", "--mode", mode])
-                .output()
-                .await;
-        }
-        Ok(())
-    }
-
-    async fn get_slash_brightness(&self) -> anyhow::Result<u32> {
-        if let Ok(b) =
-            fs::read_to_string("/sys/devices/platform/asus-nb-wmi/leds/asus::slash/brightness")
-        {
-            if let Ok(val) = b.trim().parse::<u32>() {
-                return Ok(val);
+            LidValue::AnimeBrightness(v) if v <= 3 => {
+                proxy.set_property(property, v).await?;
+                LidValue::AnimeBrightness(proxy.get_property(property).await?)
             }
-        }
-        Ok(2)
-    }
-
-    async fn set_slash_brightness(&self, level: u32) -> anyhow::Result<()> {
-        let _ = tokio::process::Command::new("asusctl")
-            .args(["slash", "-l", &level.to_string()])
-            .output()
-            .await;
-        Ok(())
+            LidValue::SlashBrightness(v) => {
+                proxy.set_property(property, v).await?;
+                LidValue::SlashBrightness(proxy.get_property(property).await?)
+            }
+            LidValue::SlashMode(v)
+                if super::capabilities::SLASH_MODES
+                    .iter()
+                    .any(|&(id, _)| id == v) =>
+            {
+                proxy.set_property(property, v).await?;
+                LidValue::SlashMode(proxy.get_property(property).await?)
+            }
+            LidValue::SlashInterval(v) if v <= 5 => {
+                proxy.set_property(property, v).await?;
+                LidValue::SlashInterval(proxy.get_property(property).await?)
+            }
+            _ => anyhow::bail!("Lid value outside supported range"),
+        })
     }
 }

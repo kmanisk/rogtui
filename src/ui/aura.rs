@@ -114,7 +114,7 @@ pub fn get_current_mode_index<B: Backend>(app: &AppState<B>) -> usize {
 }
 
 pub fn supports_custom_color<B: Backend>(app: &AppState<B>) -> bool {
-    if app.aura_brightness == 0 {
+    if !app.capabilities.keyboard_available() || app.aura_brightness == 0 {
         return false;
     }
     if app.active_software_effect != SoftwareEffect::None {
@@ -127,6 +127,12 @@ pub fn supports_custom_color<B: Backend>(app: &AppState<B>) -> bool {
 }
 
 pub fn is_aura_field_supported<B: Backend>(app: &AppState<B>, field: usize) -> bool {
+    if field >= 13 {
+        return field - 13 < app.capabilities.lid_controls.len();
+    }
+    if !app.capabilities.keyboard_available() {
+        return false;
+    }
     // When brightness is Off (0), keyboard LEDs are dark: mode and colors cannot be configured!
     if app.aura_brightness == 0 && (1..=8).contains(&field) {
         return false;
@@ -151,13 +157,14 @@ pub fn is_aura_field_supported<B: Backend>(app: &AppState<B>, field: usize) -> b
         get_active_preset_name(app.aura_data.color1) == "Custom" || app.hex_input_buffer.is_some();
 
     match field {
-        0 | 1 | 9..=12 => true,
+        0 => true,
+        1 => !app.capabilities.mode_indices().is_empty(),
+        9..=12 => app.capabilities.aura_power,
         2 => supports_custom_color(app),
         3..=5 => supports_custom_color(app) && is_custom_color,
         6 => is_firmware_breathe && app.has_multizone_rgb,
         7 => is_animated || is_voice_pulse,
         8 => has_direction,
-        13 | 14 => app.has_slash_led,
         _ => false,
     }
 }
@@ -174,396 +181,420 @@ pub fn render_aura<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
     // -------------------------------------------------------------------------
     lines.push(section_rule("Keyboard Lighting", width, theme));
 
-    // Row 0: Brightness (Segmented control: Off · Low · Med · High)
-    let brightness_opts = ["Off", "Low", "Med", "High"];
-    let b_idx = app.aura_brightness.clamp(0, 3) as usize;
-    let b_spans = segmented_control(&brightness_opts, b_idx, app.aura_selected_field == 0, theme);
-    lines.push(label_value_row(
-        "Brightness",
-        b_spans,
-        app.aura_selected_field == 0,
-        label_width,
-        theme,
-    ));
-
-    // When brightness is Off, keyboard LEDs are turned off. Show clear disabled indicator without mode selection option.
-    if app.aura_brightness == 0 {
+    if app.capabilities.keyboard_available() {
+        // Row 0: Brightness (Segmented control: Off · Low · Med · High)
+        let names = ["Off", "Low", "Med", "High"];
+        let brightness_opts: Vec<_> = app
+            .capabilities
+            .aura_brightness
+            .iter()
+            .filter_map(|&v| names.get(v as usize).copied())
+            .collect();
+        let b_idx = app
+            .capabilities
+            .aura_brightness
+            .iter()
+            .position(|&v| v == app.aura_brightness)
+            .unwrap_or(0);
+        let b_spans =
+            segmented_control(&brightness_opts, b_idx, app.aura_selected_field == 0, theme);
         lines.push(label_value_row(
-            "Mode",
-            vec![
-                Span::styled("Disabled", Style::default().fg(theme.dim)),
-                Span::raw("   "),
-                Span::styled(
-                    "(Turn brightness on to configure modes)",
-                    Style::default().fg(theme.dim),
-                ),
-            ],
-            false,
+            "Brightness",
+            b_spans,
+            app.aura_selected_field == 0,
             label_width,
             theme,
         ));
-    } else {
-        // Row 1: Mode
-        let mode_names = [
-            "Static",
-            "Breathe",
-            "Rainbow",
-            "Pulse",
-            "Rainbow Wave",
-            "Color Cycle",
-            "Fire Flicker",
-            "Clouds",
-            "Theme Sync",
-            "Strobe",
-            "Voice Pulse",
-            "Audio Pulse",
-            "Audio Wave",
-            "Ambient Screen Sync",
-            "Ambient Audio Sync",
-            "Heatmap",
-            "GPU Mode",
-            "Battery Status",
-            "CPU Load",
-        ];
-        let mode_idx = get_current_mode_index(app);
-        let mode_name = mode_names.get(mode_idx).unwrap_or(&"Static");
 
-        let mode_desc = match mode_idx {
-            0 => "Solid single-color backlight.",
-            1 => "Breathing brightness cycle.",
-            2 => "Hardware spectrum wave.",
-            3 => "Periodic flash pulses.",
-            4 => "Smooth 360° spectrum sweep.",
-            5 => "Smooth 7-color crossfade.",
-            6 => "Organic fireplace flames.",
-            7 => "Atmospheric cloud drift.",
-            8 => "Desktop theme color sync.",
-            9 => "High-contrast strobe blink.",
-            10 => "Microphone speech reactive.",
-            11 => "System audio playback pulse.",
-            12 => "Audio spectrum EQ wave.",
-            13 => "Wayland display ambient sync.",
-            14 => "Screen ambient + audio sync.",
-            15 => "Thermal CPU/GPU gradient.",
-            16 => "GPU operating mode color.",
-            17 => "Battery & charge status.",
-            18 => "System CPU workload monitor.",
-            _ => "Keyboard lighting effect.",
-        };
-        let mut mode_spans = choice_widget(mode_name, app.aura_selected_field == 1, theme);
-        let prefix_len = label_width + 3 + mode_name.len() + 4 + 3;
-        if width > prefix_len + 8 {
-            let max_desc_len = width.saturating_sub(prefix_len + 3);
-            let display_desc = if mode_desc.len() > max_desc_len {
-                &mode_desc[..max_desc_len]
-            } else {
-                mode_desc
-            };
-            mode_spans.push(Span::raw("   "));
-            mode_spans.push(Span::styled(
-                display_desc.to_string(),
-                Style::default().fg(theme.dim),
+        // When brightness is Off, keyboard LEDs are turned off. Show clear disabled indicator without mode selection option.
+        if app.aura_brightness == 0 {
+            lines.push(label_value_row(
+                "Mode",
+                vec![
+                    Span::styled("Disabled", Style::default().fg(theme.dim)),
+                    Span::raw("   "),
+                    Span::styled(
+                        "(Turn brightness on to configure modes)",
+                        Style::default().fg(theme.dim),
+                    ),
+                ],
+                false,
+                label_width,
+                theme,
             ));
-        }
-        lines.push(label_value_row(
-            "Mode",
-            mode_spans,
-            app.aura_selected_field == 1,
-            label_width,
-            theme,
-        ));
+        } else {
+            // Row 1: Mode
+            let mode_names = [
+                "Static",
+                "Breathe",
+                "Rainbow",
+                "Pulse",
+                "Rainbow Wave",
+                "Color Cycle",
+                "Fire Flicker",
+                "Clouds",
+                "Theme Sync",
+                "Strobe",
+                "Voice Pulse",
+                "Audio Pulse",
+                "Audio Wave",
+                "Ambient Screen Sync",
+                "Ambient Audio Sync",
+                "Heatmap",
+                "GPU Mode",
+                "Battery Status",
+                "CPU Load",
+            ];
+            let mode_idx = get_current_mode_index(app);
+            let unknown_mode = format!("Firmware mode {}", app.aura_mode);
+            let mode_name = if app.active_software_effect == SoftwareEffect::None
+                && !matches!(app.aura_mode, 0 | 1 | 2 | 10)
+            {
+                unknown_mode.as_str()
+            } else {
+                mode_names.get(mode_idx).copied().unwrap_or("Unknown")
+            };
 
-        // Optional Speed & Direction or Voice Sensitivity if supported by active mode
-        if is_aura_field_supported(app, 7) {
-            if app.active_software_effect == SoftwareEffect::VoicePulse {
-                let sens = app.voice_sensitivity;
-                let raw_mic = app.audio_service.get_raw_mic_level();
-                let slider_spans = slider_widget_tinted(
-                    sens as u32,
-                    10,
-                    100,
-                    10,
-                    "%",
-                    app.aura_selected_field == 7,
-                    Some(theme.accent),
+            let mode_desc = match mode_idx {
+                0 => "Solid single-color backlight.",
+                1 => "Breathing brightness cycle.",
+                2 => "Hardware spectrum wave.",
+                3 => "Periodic flash pulses.",
+                4 => "Smooth 360° spectrum sweep.",
+                5 => "Smooth 7-color crossfade.",
+                6 => "Organic fireplace flames.",
+                7 => "Atmospheric cloud drift.",
+                8 => "Desktop theme color sync.",
+                9 => "High-contrast strobe blink.",
+                10 => "Microphone speech reactive.",
+                11 => "System audio playback pulse.",
+                12 => "Audio spectrum EQ wave.",
+                13 => "Wayland display ambient sync.",
+                14 => "Screen ambient + audio sync.",
+                15 => "Thermal CPU/GPU gradient.",
+                16 => "GPU operating mode color.",
+                17 => "Battery & charge status.",
+                18 => "System CPU workload monitor.",
+                _ => "Keyboard lighting effect.",
+            };
+            let mut mode_spans = choice_widget(mode_name, app.aura_selected_field == 1, theme);
+            let prefix_len = label_width + 3 + mode_name.len() + 4 + 3;
+            if width > prefix_len + 8 {
+                let max_desc_len = width.saturating_sub(prefix_len + 3);
+                let display_desc = if mode_desc.len() > max_desc_len {
+                    &mode_desc[..max_desc_len]
+                } else {
+                    mode_desc
+                };
+                mode_spans.push(Span::raw("   "));
+                mode_spans.push(Span::styled(
+                    display_desc.to_string(),
+                    Style::default().fg(theme.dim),
+                ));
+            }
+            lines.push(label_value_row(
+                "Mode",
+                mode_spans,
+                app.aura_selected_field == 1,
+                label_width,
+                theme,
+            ));
+
+            // Optional Speed & Direction or Voice Sensitivity if supported by active mode
+            if is_aura_field_supported(app, 7) {
+                if app.active_software_effect == SoftwareEffect::VoicePulse {
+                    let sens = app.voice_sensitivity;
+                    let raw_mic = app.audio_service.get_raw_mic_level();
+                    let slider_spans = slider_widget_tinted(
+                        sens as u32,
+                        10,
+                        100,
+                        10,
+                        "%",
+                        app.aura_selected_field == 7,
+                        Some(theme.accent),
+                        theme,
+                    );
+                    let mut sens_spans = slider_spans;
+                    sens_spans.push(Span::raw("   "));
+                    sens_spans.push(Span::styled("Live: ", Style::default().fg(theme.dim)));
+                    let meter_bars = (raw_mic as usize * 10 / 100).min(10);
+                    let meter_fill = "█".repeat(meter_bars);
+                    let meter_empty = "─".repeat(10 - meter_bars);
+                    sens_spans.push(Span::styled("[", Style::default().fg(theme.dim)));
+                    sens_spans.push(Span::styled(
+                        meter_fill,
+                        Style::default()
+                            .fg(if raw_mic > 60 { theme.warn } else { theme.ok })
+                            .add_modifier(Modifier::BOLD),
+                    ));
+                    sens_spans.push(Span::styled(meter_empty, Style::default().fg(theme.dim)));
+                    sens_spans.push(Span::styled(
+                        format!("] {raw_mic}%"),
+                        Style::default().fg(theme.fg),
+                    ));
+                    lines.push(label_value_row(
+                        "Mic sensitivity",
+                        sens_spans,
+                        app.aura_selected_field == 7,
+                        label_width,
+                        theme,
+                    ));
+                } else {
+                    let speed_spans =
+                        choice_widget(&app.aura_data.speed, app.aura_selected_field == 7, theme);
+                    lines.push(label_value_row(
+                        "Animation speed",
+                        speed_spans,
+                        app.aura_selected_field == 7,
+                        label_width,
+                        theme,
+                    ));
+                }
+            }
+            if is_aura_field_supported(app, 8) {
+                let dir_spans = choice_widget(
+                    &app.aura_data.direction,
+                    app.aura_selected_field == 8,
                     theme,
                 );
-                let mut sens_spans = slider_spans;
-                sens_spans.push(Span::raw("   "));
-                sens_spans.push(Span::styled("Live: ", Style::default().fg(theme.dim)));
-                let meter_bars = (raw_mic as usize * 10 / 100).min(10);
-                let meter_fill = "█".repeat(meter_bars);
-                let meter_empty = "─".repeat(10 - meter_bars);
-                sens_spans.push(Span::styled("[", Style::default().fg(theme.dim)));
-                sens_spans.push(Span::styled(
-                    meter_fill,
-                    Style::default()
-                        .fg(if raw_mic > 60 { theme.warn } else { theme.ok })
-                        .add_modifier(Modifier::BOLD),
-                ));
-                sens_spans.push(Span::styled(meter_empty, Style::default().fg(theme.dim)));
-                sens_spans.push(Span::styled(
-                    format!("] {raw_mic}%"),
-                    Style::default().fg(theme.fg),
-                ));
                 lines.push(label_value_row(
-                    "Mic sensitivity",
-                    sens_spans,
-                    app.aura_selected_field == 7,
-                    label_width,
-                    theme,
-                ));
-            } else {
-                let speed_spans =
-                    choice_widget(&app.aura_data.speed, app.aura_selected_field == 7, theme);
-                lines.push(label_value_row(
-                    "Animation speed",
-                    speed_spans,
-                    app.aura_selected_field == 7,
+                    "Direction",
+                    dir_spans,
+                    app.aura_selected_field == 8,
                     label_width,
                     theme,
                 ));
             }
-        }
-        if is_aura_field_supported(app, 8) {
-            let dir_spans = choice_widget(
-                &app.aura_data.direction,
-                app.aura_selected_field == 8,
-                theme,
-            );
-            lines.push(label_value_row(
-                "Direction",
-                dir_spans,
-                app.aura_selected_field == 8,
-                label_width,
-                theme,
-            ));
-        }
 
-        // Color controls if supported by active mode
-        if is_aura_field_supported(app, 2) {
-            let col = app.aura_data.color1;
-            let preset_name = get_active_preset_name(col);
-            let is_spectrum = col == SENTINEL_SPECTRUM_CYCLE;
-            let is_dynamic_theme = col == SENTINEL_DYNAMIC_THEME;
-            let swatch_color = if is_spectrum {
-                theme.accent
-            } else if is_dynamic_theme {
-                let (_, sys_col) = crate::ui::theme::Theme::get_system_theme_color();
-                Color::Rgb(sys_col.r, sys_col.g, sys_col.b)
-            } else {
-                Color::Rgb(col.r, col.g, col.b)
-            };
-
-            // Row: Preset
-            let preset_spans = choice_widget(preset_name, app.aura_selected_field == 2, theme);
-            lines.push(label_value_row(
-                "Preset",
-                preset_spans,
-                app.aura_selected_field == 2,
-                label_width,
-                theme,
-            ));
-
-            // Custom hex and R / G / B sliders only when Custom color is active
-            if is_aura_field_supported(app, 3) {
-                // Row: Custom hex with 2-char block preview
-                let hex_str = if let Some(buf) = &app.hex_input_buffer {
-                    format!("#{buf}_")
+            // Color controls if supported by active mode
+            if is_aura_field_supported(app, 2) {
+                let col = app.aura_data.color1;
+                let preset_name = get_active_preset_name(col);
+                let is_spectrum = col == SENTINEL_SPECTRUM_CYCLE;
+                let is_dynamic_theme = col == SENTINEL_DYNAMIC_THEME;
+                let swatch_color = if is_spectrum {
+                    theme.accent
                 } else if is_dynamic_theme {
                     let (_, sys_col) = crate::ui::theme::Theme::get_system_theme_color();
-                    format!("{} (Live)", sys_col.to_hex())
-                } else if is_spectrum {
-                    "Rainbow (Cycle)".to_string()
+                    Color::Rgb(sys_col.r, sys_col.g, sys_col.b)
                 } else {
-                    col.to_hex()
+                    Color::Rgb(col.r, col.g, col.b)
                 };
-                let hex_spans = vec![
+
+                // Row: Preset
+                let preset_spans = choice_widget(preset_name, app.aura_selected_field == 2, theme);
+                lines.push(label_value_row(
+                    "Preset",
+                    preset_spans,
+                    app.aura_selected_field == 2,
+                    label_width,
+                    theme,
+                ));
+
+                // Custom hex and R / G / B sliders only when Custom color is active
+                if is_aura_field_supported(app, 3) {
+                    // Row: Custom hex with 2-char block preview
+                    let hex_str = if let Some(buf) = &app.hex_input_buffer {
+                        format!("#{buf}_")
+                    } else if is_dynamic_theme {
+                        let (_, sys_col) = crate::ui::theme::Theme::get_system_theme_color();
+                        format!("{} (Live)", sys_col.to_hex())
+                    } else if is_spectrum {
+                        "Rainbow (Cycle)".to_string()
+                    } else {
+                        col.to_hex()
+                    };
+                    let hex_spans = vec![
+                        Span::styled(
+                            format!("{hex_str: <9}"),
+                            Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
+                        ),
+                        Span::styled("  ██  ", Style::default().fg(swatch_color)),
+                        Span::styled(
+                            "c",
+                            Style::default()
+                                .fg(theme.accent)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                        Span::styled(" picker  ", Style::default().fg(theme.dim)),
+                        Span::styled(
+                            "#",
+                            Style::default()
+                                .fg(theme.accent)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                        Span::styled(" hex", Style::default().fg(theme.dim)),
+                    ];
+                    lines.push(label_value_row(
+                        "Custom hex",
+                        hex_spans,
+                        false,
+                        label_width,
+                        theme,
+                    ));
+
+                    // R / G / B sliders tinted with respective colors
+                    let r_slider = slider_widget_tinted(
+                        col.r as u32,
+                        0,
+                        255,
+                        16,
+                        "",
+                        app.aura_selected_field == 3,
+                        Some(Color::Rgb(220, 80, 80)),
+                        theme,
+                    );
+                    lines.push(label_value_row(
+                        "R",
+                        r_slider,
+                        app.aura_selected_field == 3,
+                        label_width,
+                        theme,
+                    ));
+
+                    let g_slider = slider_widget_tinted(
+                        col.g as u32,
+                        0,
+                        255,
+                        16,
+                        "",
+                        app.aura_selected_field == 4,
+                        Some(Color::Rgb(80, 200, 80)),
+                        theme,
+                    );
+                    lines.push(label_value_row(
+                        "G",
+                        g_slider,
+                        app.aura_selected_field == 4,
+                        label_width,
+                        theme,
+                    ));
+
+                    let b_slider = slider_widget_tinted(
+                        col.b as u32,
+                        0,
+                        255,
+                        16,
+                        "",
+                        app.aura_selected_field == 5,
+                        Some(Color::Rgb(80, 130, 240)),
+                        theme,
+                    );
+                    lines.push(label_value_row(
+                        "B",
+                        b_slider,
+                        app.aura_selected_field == 5,
+                        label_width,
+                        theme,
+                    ));
+                }
+            }
+
+            // Secondary Color if supported (e.g. Breathe)
+            if is_aura_field_supported(app, 6) {
+                let col2 = app.aura_data.color2;
+                let swatch_color2 = Color::Rgb(col2.r, col2.g, col2.b);
+                let mut col2_spans = vec![
+                    Span::styled("██  ", Style::default().fg(swatch_color2)),
                     Span::styled(
-                        format!("{hex_str: <9}"),
+                        col2.to_hex(),
                         Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
                     ),
-                    Span::styled("  ██  ", Style::default().fg(swatch_color)),
-                    Span::styled(
-                        "c",
-                        Style::default()
-                            .fg(theme.accent)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(" picker  ", Style::default().fg(theme.dim)),
-                    Span::styled(
-                        "#",
-                        Style::default()
-                            .fg(theme.accent)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(" hex", Style::default().fg(theme.dim)),
+                    Span::raw("   "),
                 ];
-                lines.push(label_value_row(
-                    "Custom hex",
-                    hex_spans,
-                    false,
-                    label_width,
+                col2_spans.extend(choice_widget(
+                    get_active_preset_name(col2),
+                    app.aura_selected_field == 6,
                     theme,
                 ));
-
-                // R / G / B sliders tinted with respective colors
-                let r_slider = slider_widget_tinted(
-                    col.r as u32,
-                    0,
-                    255,
-                    16,
-                    "",
-                    app.aura_selected_field == 3,
-                    Some(Color::Rgb(220, 80, 80)),
-                    theme,
-                );
                 lines.push(label_value_row(
-                    "R",
-                    r_slider,
-                    app.aura_selected_field == 3,
-                    label_width,
-                    theme,
-                ));
-
-                let g_slider = slider_widget_tinted(
-                    col.g as u32,
-                    0,
-                    255,
-                    16,
-                    "",
-                    app.aura_selected_field == 4,
-                    Some(Color::Rgb(80, 200, 80)),
-                    theme,
-                );
-                lines.push(label_value_row(
-                    "G",
-                    g_slider,
-                    app.aura_selected_field == 4,
-                    label_width,
-                    theme,
-                ));
-
-                let b_slider = slider_widget_tinted(
-                    col.b as u32,
-                    0,
-                    255,
-                    16,
-                    "",
-                    app.aura_selected_field == 5,
-                    Some(Color::Rgb(80, 130, 240)),
-                    theme,
-                );
-                lines.push(label_value_row(
-                    "B",
-                    b_slider,
-                    app.aura_selected_field == 5,
+                    "Secondary color",
+                    col2_spans,
+                    app.aura_selected_field == 6,
                     label_width,
                     theme,
                 ));
             }
         }
 
-        // Secondary Color if supported (e.g. Breathe)
-        if is_aura_field_supported(app, 6) {
-            let col2 = app.aura_data.color2;
-            let swatch_color2 = Color::Rgb(col2.r, col2.g, col2.b);
-            let mut col2_spans = vec![
-                Span::styled("██  ", Style::default().fg(swatch_color2)),
-                Span::styled(
-                    col2.to_hex(),
-                    Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
-                ),
-                Span::raw("   "),
-            ];
-            col2_spans.extend(choice_widget(
-                get_active_preset_name(col2),
-                app.aura_selected_field == 6,
+        lines.push(Line::from(""));
+
+        // -------------------------------------------------------------------------
+        // 2. Power States
+        // -------------------------------------------------------------------------
+        if app.capabilities.aura_power {
+            lines.push(section_rule("Hardware Power States", width, theme));
+
+            let is_boot_sel = app.aura_selected_field == 9;
+            let is_awake_sel = app.aura_selected_field == 10;
+            let is_sleep_sel = app.aura_selected_field == 11;
+            let is_shut_sel = app.aura_selected_field == 12;
+
+            lines.push(label_value_row(
+                "Boot",
+                toggle_widget(app.aura_power.boot, is_boot_sel, theme),
+                is_boot_sel,
+                label_width,
                 theme,
             ));
+
             lines.push(label_value_row(
-                "Secondary color",
-                col2_spans,
-                app.aura_selected_field == 6,
+                "Awake",
+                toggle_widget(app.aura_power.awake, is_awake_sel, theme),
+                is_awake_sel,
+                label_width,
+                theme,
+            ));
+
+            lines.push(label_value_row(
+                "Sleep",
+                toggle_widget(app.aura_power.sleep, is_sleep_sel, theme),
+                is_sleep_sel,
+                label_width,
+                theme,
+            ));
+
+            lines.push(label_value_row(
+                "Shutdown",
+                toggle_widget(app.aura_power.shutdown, is_shut_sel, theme),
+                is_shut_sel,
+                label_width,
+                theme,
+            ));
+        }
+    } else {
+        lines.push(Line::from(Span::styled(
+            "No supported, unambiguous keyboard lighting interface.",
+            Style::default().fg(theme.dim),
+        )));
+    }
+
+    let mut selected_line = None;
+    if !app.capabilities.lid_controls.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(section_rule("Lid Lighting", width, theme));
+        for (i, control) in app.capabilities.lid_controls.iter().enumerate() {
+            let selected = app.aura_selected_field == i + 13;
+            if selected {
+                selected_line = Some(lines.len());
+            }
+            lines.push(label_value_row(
+                control.label,
+                choice_widget(&control.value.display(), selected, theme),
+                selected,
                 label_width,
                 theme,
             ));
         }
     }
-
-    lines.push(Line::from(""));
-
-    // -------------------------------------------------------------------------
-    // 2. Power States
-    // -------------------------------------------------------------------------
-    lines.push(section_rule("Hardware Power States", width, theme));
-
-    let is_boot_sel = app.aura_selected_field == 9;
-    let is_awake_sel = app.aura_selected_field == 10;
-    let is_sleep_sel = app.aura_selected_field == 11;
-    let is_shut_sel = app.aura_selected_field == 12;
-
-    lines.push(label_value_row(
-        "Boot",
-        toggle_widget(app.aura_power.boot, is_boot_sel, theme),
-        is_boot_sel,
-        label_width,
-        theme,
-    ));
-
-    lines.push(label_value_row(
-        "Awake",
-        toggle_widget(app.aura_power.awake, is_awake_sel, theme),
-        is_awake_sel,
-        label_width,
-        theme,
-    ));
-
-    lines.push(label_value_row(
-        "Sleep",
-        toggle_widget(app.aura_power.sleep, is_sleep_sel, theme),
-        is_sleep_sel,
-        label_width,
-        theme,
-    ));
-
-    lines.push(label_value_row(
-        "Shutdown",
-        toggle_widget(app.aura_power.shutdown, is_shut_sel, theme),
-        is_shut_sel,
-        label_width,
-        theme,
-    ));
-
-    if app.has_slash_led {
-        lines.push(Line::from(""));
-        lines.push(section_rule("Slash Lighting", width, theme));
-
-        let is_slash_mode_sel = app.aura_selected_field == 13;
-        let is_slash_b_sel = app.aura_selected_field == 14;
-
-        let mode_spans = choice_widget(&app.slash_mode, is_slash_mode_sel, theme);
-        lines.push(label_value_row(
-            "Slash mode",
-            mode_spans,
-            is_slash_mode_sel,
-            label_width,
-            theme,
-        ));
-
-        let b_opts = ["Off", "Low", "Med", "High"];
-        let b_idx = app.slash_brightness.clamp(0, 3) as usize;
-        let b_spans = segmented_control(&b_opts, b_idx, is_slash_b_sel, theme);
-        lines.push(label_value_row(
-            "Slash brightness",
-            b_spans,
-            is_slash_b_sel,
-            label_width,
-            theme,
-        ));
-    }
-
-    f.render_widget(Paragraph::new(lines), area);
+    let offset = selected_line
+        .map(|line| (line + 1).saturating_sub(area.height as usize))
+        .unwrap_or(0);
+    f.render_widget(
+        Paragraph::new(lines).scroll((offset.min(u16::MAX as usize) as u16, 0)),
+        area,
+    );
 
     if app.show_color_picker_modal {
         render_color_picker_modal(f, app, area);

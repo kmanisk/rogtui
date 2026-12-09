@@ -226,6 +226,8 @@ Software RGB animations, reactive microphone meters, and ambient screen sync can
 
 ## Documentation
 
+- [Hardware capability discovery and ROG simulation](docs/hardware-capabilities.md)
+
 - [Telemetry and rendering performance](docs/telemetry-performance.md): reproducible benchmarks and measurement limits.
 
 For technical specifications, D-Bus interfaces, and architecture deep-dives:

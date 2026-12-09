@@ -811,9 +811,7 @@ pub struct AppState<B: Backend> {
     effect_theme_cache: Option<(Instant, RgbColor)>,
     pub last_ac_online: Option<bool>,
     pub has_multizone_rgb: bool,
-    pub has_slash_led: bool,
-    pub slash_mode: String,
-    pub slash_brightness: u32,
+    pub capabilities: crate::backend::capabilities::HardwareCapabilities,
 }
 
 impl<B: Backend> AppState<B> {
@@ -905,20 +903,7 @@ impl<B: Backend> AppState<B> {
             .unwrap_or(0);
 
         let has_multizone_rgb = backend.get_multizone_supported().await.unwrap_or(false);
-        let has_slash_led = backend.get_slash_supported().await.unwrap_or(false);
-        let slash_mode = if has_slash_led {
-            backend
-                .get_slash_mode()
-                .await
-                .unwrap_or_else(|_| "Static".to_string())
-        } else {
-            "Static".to_string()
-        };
-        let slash_brightness = if has_slash_led {
-            backend.get_slash_brightness().await.unwrap_or(2)
-        } else {
-            2
-        };
+        let capabilities = backend.hardware_capabilities().await.unwrap_or_default();
         let last_ac_online = Some(crate::backend::real::is_ac_online());
 
         let init_col =
@@ -1022,9 +1007,7 @@ impl<B: Backend> AppState<B> {
             effect_theme_cache: None,
             last_ac_online,
             has_multizone_rgb,
-            has_slash_led,
-            slash_mode,
-            slash_brightness,
+            capabilities,
         })
     }
 
@@ -1904,7 +1887,10 @@ impl<B: Backend> AppState<B> {
     /// Only writes to hardware when the computed color changes
     /// to avoid stressing the system or bus with redundant I/O.
     pub async fn apply_software_effect(&mut self) {
-        if self.aura_brightness == 0 || self.active_software_effect == SoftwareEffect::None {
+        if !self.capabilities.firmware_mode_supported(0)
+            || self.aura_brightness == 0
+            || self.active_software_effect == SoftwareEffect::None
+        {
             self.audio_service.stop();
             self.ambient_service.stop();
             return;

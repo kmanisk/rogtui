@@ -403,7 +403,24 @@ async fn handle_dashboard<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
 
 /// All interactive profile controls share the same guard and update path.
 async fn request_profile_change<B: Backend>(app: &mut AppState<B>, dir: i32) {
-    let target = cycle_profile(app.platform_profile, dir);
+    let choices: Vec<_> = [
+        PlatformProfile::Quiet,
+        PlatformProfile::Balanced,
+        PlatformProfile::Performance,
+        PlatformProfile::Custom,
+    ]
+    .into_iter()
+    .filter(|p| app.profile_choices.contains(p))
+    .collect();
+    let Some(target) =
+        crate::backend::capabilities::cycle_choice(&choices, app.platform_profile, dir)
+    else {
+        app.set_status("No supported platform profiles", true);
+        return;
+    };
+    if target == app.platform_profile {
+        return;
+    }
     if app.fan_curves != app.applied_fan_curves {
         app.confirm_modal = Some((
             format!(
@@ -422,16 +439,21 @@ async fn apply_profile_change<B: Backend>(app: &mut AppState<B>, target: Platfor
 }
 
 async fn handle_system<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
-    let has_auto_bright = app.sensors.screen_auto_brightness.is_some();
-    let max_rows = if has_auto_bright { 3 } else { 2 };
-    let export_row = if has_auto_bright { 2 } else { 1 };
-
+    let rows = crate::ui::system::available_system_rows(app);
+    if !rows.contains(&app.system_selected_row) {
+        app.system_selected_row = rows[0];
+    }
+    let export_row = 2;
     match key.code {
         KeyCode::Down | KeyCode::Char('j') => {
-            app.system_selected_row = (app.system_selected_row + 1) % max_rows;
+            app.system_selected_row =
+                crate::backend::capabilities::cycle_choice(&rows, app.system_selected_row, 1)
+                    .unwrap_or(2);
         }
         KeyCode::Up | KeyCode::Char('k') => {
-            app.system_selected_row = (app.system_selected_row + max_rows - 1) % max_rows;
+            app.system_selected_row =
+                crate::backend::capabilities::cycle_choice(&rows, app.system_selected_row, -1)
+                    .unwrap_or(2);
         }
         KeyCode::Left
         | KeyCode::Char('h')
@@ -455,8 +477,8 @@ async fn handle_system<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
 async fn toggle_system_row<B: Backend>(app: &mut AppState<B>) {
     let has_auto_bright = app.sensors.screen_auto_brightness.is_some();
     match app.system_selected_row {
-        0 => {
-            let cur = app.sensors.panel_overdrive.unwrap_or(true);
+        0 if app.sensors.panel_overdrive.is_some() => {
+            let cur = app.sensors.panel_overdrive.unwrap_or(false);
             let next_val = if cur { 0 } else { 1 };
             if let Err(e) = app
                 .backend
@@ -631,6 +653,8 @@ fn export_system_report<B: Backend>(app: &mut AppState<B>) {
         }
     }
 
+    doc.push_str("\n## Detected ASUS capabilities\n\n");
+    doc.push_str(&app.capabilities.report());
     doc.push_str("\n## Aura RGB Lighting\n\n");
     doc.push_str(&format!("- Brightness: {}\n", app.aura_brightness));
     doc.push_str(&format!("- Mode: {}\n", app.aura_mode));
@@ -762,18 +786,6 @@ async fn adjust_power_field<B: Backend>(app: &mut AppState<B>, dir: i32) {
             }
         }
         _ => {}
-    }
-}
-
-fn cycle_profile(current: PlatformProfile, dir: i32) -> PlatformProfile {
-    match (current, dir > 0) {
-        (PlatformProfile::Quiet, true) => PlatformProfile::Balanced,
-        (PlatformProfile::Balanced, true) => PlatformProfile::Performance,
-        (PlatformProfile::Performance, true) => PlatformProfile::Quiet,
-        (PlatformProfile::Quiet, false) => PlatformProfile::Performance,
-        (PlatformProfile::Balanced, false) => PlatformProfile::Quiet,
-        (PlatformProfile::Performance, false) => PlatformProfile::Balanced,
-        (PlatformProfile::Custom, _) => PlatformProfile::Balanced,
     }
 }
 
@@ -1083,10 +1095,7 @@ async fn apply_fancurves<B: Backend>(app: &mut AppState<B>) {
 fn next_aura_field<B: Backend>(app: &AppState<B>, current: usize, dir: i32) -> usize {
     let mut all: Vec<usize> = vec![0, 1, 7, 8, 2, 3, 4, 5, 6, 9, 10, 11, 12];
 
-    if app.has_slash_led {
-        all.push(13);
-        all.push(14);
-    }
+    all.extend(13..13 + app.capabilities.lid_controls.len());
 
     let accessible: Vec<usize> = all
         .iter()
@@ -1094,13 +1103,23 @@ fn next_aura_field<B: Backend>(app: &AppState<B>, current: usize, dir: i32) -> u
         .filter(|&f| crate::ui::aura::is_aura_field_supported(app, f))
         .collect();
 
-    let cur_pos = accessible.iter().position(|&f| f == current).unwrap_or(0);
-    let count = accessible.len() as i32;
-    let next_pos = ((cur_pos as i32 + dir + count) % count) as usize;
-    accessible[next_pos]
+    crate::backend::capabilities::cycle_choice(&accessible, current, dir).unwrap_or(current)
 }
 
 async fn handle_aura<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
+    if !app.capabilities.keyboard_available()
+        && !matches!(
+            key.code,
+            KeyCode::Down
+                | KeyCode::Up
+                | KeyCode::Left
+                | KeyCode::Right
+                | KeyCode::Char('j' | 'k' | 'h' | 'l' | ' ')
+                | KeyCode::Enter
+        )
+    {
+        return;
+    }
     match key.code {
         KeyCode::Down | KeyCode::Char('j') => {
             app.aura_selected_field = next_aura_field(app, app.aura_selected_field, 1);
@@ -1154,6 +1173,9 @@ async fn handle_aura<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
             app.set_status("Enter 6 hex digits (e.g. ff4080) and press Enter:", false);
         }
         KeyCode::Enter => {
+            if !crate::ui::aura::is_aura_field_supported(app, app.aura_selected_field) {
+                return;
+            }
             if app.aura_selected_field == 2 || (3..=5).contains(&app.aura_selected_field) {
                 app.open_color_picker(1);
                 return;
@@ -1194,9 +1216,20 @@ async fn activate_software_mode<B: Backend>(
 
 pub async fn cycle_aura_brightness<B: Backend>(app: &mut AppState<B>, dir: i32) {
     let prev_b = app.aura_brightness;
-    let b = (prev_b as i32 + dir).clamp(0, 3) as u32;
+    let Some(b) =
+        crate::backend::capabilities::cycle_choice(&app.capabilities.aura_brightness, prev_b, dir)
+    else {
+        return;
+    };
+    // Brightness retains bounded, non-wrapping adjustment.
+    if (dir > 0 && b < prev_b) || (dir < 0 && b > prev_b) {
+        return;
+    }
+    if let Err(e) = app.backend.set_aura_brightness(b).await {
+        app.set_status(format!("Brightness change failed: {e}"), true);
+        return;
+    }
     app.aura_brightness = b;
-    let _ = app.backend.set_aura_brightness(b).await;
     if b == 0 {
         app.audio_service.stop();
         app.ambient_service.stop();
@@ -1234,8 +1267,35 @@ pub async fn cycle_aura_mode<B: Backend>(app: &mut AppState<B>, dir: i32) {
     if app.aura_brightness == 0 {
         return;
     }
-    let current_idx = crate::ui::aura::get_current_mode_index(app) as i32;
-    let next_idx = ((current_idx + dir + 19) % 19) as usize;
+    let current_idx = crate::ui::aura::get_current_mode_index(app);
+    let choices = app.capabilities.mode_indices();
+    let current_idx = if app.active_software_effect == SoftwareEffect::None
+        && !matches!(app.aura_mode, 0 | 1 | 2 | 10)
+    {
+        19 + app.aura_mode as usize
+    } else {
+        current_idx
+    };
+    let Some(next_idx) = crate::backend::capabilities::cycle_choice(&choices, current_idx, dir)
+    else {
+        return;
+    };
+    if next_idx >= 19 {
+        let mode = (next_idx - 19) as u32;
+        match app.backend.set_aura_mode(mode).await {
+            Ok(()) => {
+                app.audio_service.stop();
+                app.ambient_service.stop();
+                app.active_software_effect = SoftwareEffect::None;
+                app.aura_mode = mode;
+                app.aura_data.mode = mode;
+                let _ = crate::daemon::save_state(app);
+                app.set_status(format!("Firmware mode {mode}"), false);
+            }
+            Err(e) => app.set_status(format!("Mode change failed: {e}"), true),
+        }
+        return;
+    }
     if next_idx < 4 {
         app.audio_service.stop();
         app.ambient_service.stop();
@@ -1434,6 +1494,23 @@ pub async fn cycle_aura_preset<B: Backend>(app: &mut AppState<B>, dir: i32) {
 }
 
 async fn adjust_aura_field<B: Backend>(app: &mut AppState<B>, dir: i32) {
+    if !crate::ui::aura::is_aura_field_supported(app, app.aura_selected_field) {
+        return;
+    }
+    if app.aura_selected_field >= 13 {
+        let index = app.aura_selected_field - 13;
+        let control = app.capabilities.lid_controls[index].clone();
+        let value = control.value.adjusted(dir);
+        match app.backend.set_lid_control(&control, value).await {
+            Ok(actual) => {
+                let description = actual.display();
+                app.capabilities.lid_controls[index].value = actual;
+                app.set_status(format!("{}: {description}", control.label), false);
+            }
+            Err(e) => app.set_status(format!("{}: {e}", control.label), true),
+        }
+        return;
+    }
     if app.aura_brightness == 0 && (1..=8).contains(&app.aura_selected_field) {
         return;
     }
@@ -1578,30 +1655,6 @@ async fn adjust_aura_field<B: Backend>(app: &mut AppState<B>, dir: i32) {
             };
             app.set_status(format!("Shutdown backlight {state}"), false);
             let _ = app.backend.set_aura_power(&app.aura_power).await;
-        }
-        13 => {
-            let modes = ["Off", "Static", "Bounce", "Slash", "Flow", "Spectrum"];
-            let cur_idx = modes
-                .iter()
-                .position(|m| m.eq_ignore_ascii_case(&app.slash_mode))
-                .unwrap_or(1);
-            let next_idx =
-                ((cur_idx as i32 + dir + modes.len() as i32) % modes.len() as i32) as usize;
-            app.slash_mode = modes[next_idx].to_string();
-            let _ = app.backend.set_slash_mode(&app.slash_mode).await;
-            app.set_status(format!("Slash Mode: {}", app.slash_mode), false);
-        }
-        14 => {
-            let b = (app.slash_brightness as i32 + dir).clamp(0, 3) as u32;
-            app.slash_brightness = b;
-            let _ = app.backend.set_slash_brightness(b).await;
-            let b_str = match b {
-                0 => "Off",
-                1 => "Low",
-                2 => "Med",
-                _ => "High",
-            };
-            app.set_status(format!("Slash Brightness: {b_str}"), false);
         }
         _ => {}
     }

@@ -294,7 +294,7 @@ pub fn render_dashboard<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect
     lines.push(section_rule("Processor", width, theme));
 
     let raw_cpu = if app.sensors.cpu_model.is_empty() {
-        "Intel Core i5-13450HX"
+        "Unknown processor"
     } else {
         app.sensors.cpu_model.as_str()
     };
@@ -412,18 +412,20 @@ pub fn render_dashboard<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect
         val_w,
         theme,
     ));
-    let gpu_detail = if is_suspended {
-        format!(
-            "{gpu_name: <23}   ·   D3cold (0 W)",
-            gpu_name = "RTX 5050 Mobile"
-        )
-    } else if let Some(w) = app.sensors.gpu_power_w {
-        format!(
-            "{gpu_name: <23}   ·   {w:>2.0} W",
-            gpu_name = "RTX 5050 Mobile"
-        )
+    let gpu_label = if app.sensors.dgpu_name.is_empty() {
+        "Graphics device not detected"
     } else {
-        "RTX 5050 Mobile".to_string()
+        app.sensors
+            .dgpu_name
+            .strip_prefix("NVIDIA GeForce ")
+            .unwrap_or(&app.sensors.dgpu_name)
+    };
+    let gpu_detail = if is_suspended {
+        format!("{gpu_name: <23}   ·   D3cold (0 W)", gpu_name = gpu_label)
+    } else if let Some(w) = app.sensors.gpu_power_w {
+        format!("{gpu_name: <23}   ·   {w:>2.0} W", gpu_name = gpu_label)
+    } else {
+        gpu_label.to_string()
     };
     lines.push(Line::from(vec![
         Span::raw("  "),

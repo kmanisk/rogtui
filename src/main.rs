@@ -40,6 +40,8 @@ fn print_usage() {
     println!("Options:");
     println!("  --check       Validate system support, daemons, and exit with diagnostic report");
     println!("  --mock        Run with simulated mock hardware (for testing without daemons)");
+    println!("  --mock-rog    Simulate optional ROG lid controls without hardware access");
+    println!("  --capabilities Print detected ASUS interfaces and supported controls");
     println!("  --no-color    Disable ANSI color sequences (monochrome mode)");
     println!("  --ascii       Use pure ASCII box-drawing characters");
     println!("  --daemon      Run active software RGB effect headless in background");
@@ -307,6 +309,23 @@ fn main() -> anyhow::Result<()> {
         return rt.block_on(rogtui::daemon::run_daemon());
     }
 
+    if args.iter().any(|a| a == "--capabilities") {
+        return rt.block_on(async {
+            let caps = if args.iter().any(|a| a == "--mock-rog") {
+                rogtui::backend::capabilities::HardwareCapabilities::mock_rog()
+            } else if args.iter().any(|a| a == "--mock") {
+                rogtui::backend::capabilities::HardwareCapabilities::mock()
+            } else {
+                use rogtui::backend::Backend;
+                RealBackend::connect()
+                    .await?
+                    .hardware_capabilities()
+                    .await?
+            };
+            print!("{}", caps.report());
+            Ok(())
+        });
+    }
     if args.iter().any(|a| a == "--check") {
         return rt.block_on(run_check());
     }
@@ -325,12 +344,19 @@ fn main() -> anyhow::Result<()> {
         return rt.block_on(run_aura_cli(&args[1..]));
     }
 
-    let use_mock = args.iter().any(|a| a == "--mock");
+    let mock_rog = args.iter().any(|a| a == "--mock-rog");
+    let use_mock = mock_rog || args.iter().any(|a| a == "--mock");
     let no_color = args.iter().any(|a| a == "--no-color");
 
     rt.block_on(async move {
         if use_mock {
-            let backend = MockBackend::new();
+            let backend = if mock_rog {
+                MockBackend::with_capabilities(
+                    rogtui::backend::capabilities::HardwareCapabilities::mock_rog(),
+                )
+            } else {
+                MockBackend::new()
+            };
             run_app(backend, no_color).await
         } else {
             match RealBackend::connect().await {
