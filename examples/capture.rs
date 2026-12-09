@@ -8,7 +8,8 @@ use rogtui::ui::render_ui;
 async fn main() -> anyhow::Result<()> {
     let backend = MockBackend::new();
     let mut app = AppState::new(backend).await?;
-    app.cpu_temp_history = std::collections::VecDeque::from(vec![52, 53, 53, 54, 55, 56, 55, 54, 54]);
+    app.cpu_temp_history =
+        std::collections::VecDeque::from(vec![52, 53, 53, 54, 55, 56, 55, 54, 54]);
     app.gpu_temp_history = std::collections::VecDeque::from(vec![44, 44, 45, 45, 46, 46, 45, 46]);
 
     let tabs = [

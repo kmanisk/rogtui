@@ -17,8 +17,8 @@ use ratatui::{
 use crate::app::{ActiveTab, AppState};
 use crate::backend::Backend;
 use crate::ui::widgets::{
-    panel_block, render_confirm_modal, render_footer, render_help_overlay,
-    render_horizontal_rule, render_tab_bar,
+    panel_block, render_confirm_modal, render_footer, render_help_overlay, render_horizontal_rule,
+    render_tab_bar,
 };
 
 pub fn render_ui<B: Backend>(f: &mut Frame, app: &AppState<B>) {
@@ -91,7 +91,10 @@ fn render_terminal_too_small(f: &mut Frame, area: Rect, theme: &crate::ui::theme
             Style::default().fg(theme.err).add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
-        Line::from(Span::raw(format!("Current: {}x{}", area.width, area.height))),
+        Line::from(Span::raw(format!(
+            "Current: {}x{}",
+            area.width, area.height
+        ))),
         Line::from(Span::styled(
             "Required: at least 80x24",
             Style::default().fg(theme.warn),

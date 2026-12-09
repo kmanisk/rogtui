@@ -7,8 +7,8 @@ use ratatui::{
 };
 
 use crate::app::AppState;
-use crate::backend::Backend;
 use crate::backend::types::GpuMode;
+use crate::backend::Backend;
 use crate::ui::widgets::{label_value_row, section_rule, toggle_widget};
 
 pub fn detect_session() -> &'static str {
@@ -40,7 +40,10 @@ fn extract_json_num(slice: &str, key: &str) -> Option<u64> {
     let after_key = &slice[k_pos + key.len()..];
     let colon_pos = after_key.find(':')?;
     let after_colon = after_key[colon_pos + 1..].trim_start();
-    let num_str: String = after_colon.chars().take_while(|c| c.is_ascii_digit()).collect();
+    let num_str: String = after_colon
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
     num_str.parse().ok()
 }
 
@@ -222,13 +225,25 @@ pub fn render_system<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
     // Row 0: Panel Overdrive
     let overdrive = app.sensors.panel_overdrive.unwrap_or(true);
     let od_spans = toggle_widget(overdrive, app.system_selected_row == 0, theme);
-    lines.push(label_value_row("Panel overdrive", od_spans, app.system_selected_row == 0, label_width, theme));
+    lines.push(label_value_row(
+        "Panel overdrive",
+        od_spans,
+        app.system_selected_row == 0,
+        label_width,
+        theme,
+    ));
 
     let has_auto_bright = app.sensors.screen_auto_brightness.is_some();
     if has_auto_bright {
         let auto_bright = app.sensors.screen_auto_brightness.unwrap_or(false);
         let ab_spans = toggle_widget(auto_bright, app.system_selected_row == 1, theme);
-        lines.push(label_value_row("Auto-brightness", ab_spans, app.system_selected_row == 1, label_width, theme));
+        lines.push(label_value_row(
+            "Auto-brightness",
+            ab_spans,
+            app.system_selected_row == 1,
+            label_width,
+            theme,
+        ));
     }
     lines.push(Line::from(""));
 
@@ -238,13 +253,23 @@ pub fn render_system<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
     lines.push(section_rule("Graphics", width, theme));
 
     let mode_str = format_gpu_mode(app.gpu_mode);
-    let mut gpu_spans = vec![
-        Span::styled(format!("‹ {mode_str} ›"), Style::default().fg(theme.fg)),
-    ];
+    let mut gpu_spans = vec![Span::styled(
+        format!("‹ {mode_str} ›"),
+        Style::default().fg(theme.fg),
+    )];
     if width >= 86 {
-        gpu_spans.push(Span::styled("   Mode changes take effect on next login.", Style::default().fg(theme.dim)));
+        gpu_spans.push(Span::styled(
+            "   Mode changes take effect on next login.",
+            Style::default().fg(theme.dim),
+        ));
     }
-    lines.push(label_value_row("GPU mode", gpu_spans, false, label_width, theme));
+    lines.push(label_value_row(
+        "GPU mode",
+        gpu_spans,
+        false,
+        label_width,
+        theme,
+    ));
     lines.push(Line::from(""));
 
     // -------------------------------------------------------------------------
@@ -253,17 +278,23 @@ pub fn render_system<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
     lines.push(section_rule("Diagnostics", width, theme));
 
     let export_row_idx = if has_auto_bright { 2 } else { 1 };
-    let export_spans = vec![
-        Span::styled(
-            "[ Run ↵ ]",
-            if app.system_selected_row == export_row_idx {
-                Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(theme.dim)
-            },
-        ),
-    ];
-    lines.push(label_value_row("Export report", export_spans, app.system_selected_row == export_row_idx, label_width, theme));
+    let export_spans = vec![Span::styled(
+        "[ Run ↵ ]",
+        if app.system_selected_row == export_row_idx {
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(theme.dim)
+        },
+    )];
+    lines.push(label_value_row(
+        "Export report",
+        export_spans,
+        app.system_selected_row == export_row_idx,
+        label_width,
+        theme,
+    ));
     lines.push(Line::from(""));
 
     // -------------------------------------------------------------------------
@@ -301,7 +332,9 @@ pub fn render_system<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
 
     for (label, val) in about_items {
         let style = if label == "ROGTUI" {
-            Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD)
         } else {
             Style::default().fg(theme.fg)
         };

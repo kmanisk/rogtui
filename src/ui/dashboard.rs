@@ -104,17 +104,16 @@ struct TempSeriesInfo<'a> {
     is_idle: bool,
 }
 
-fn format_temp_legend(
-    info: &TempSeriesInfo,
-    col_w: usize,
-    theme: &Theme,
-) -> Vec<Span<'static>> {
+fn format_temp_legend(info: &TempSeriesInfo, col_w: usize, theme: &Theme) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
     spans.push(Span::raw("  "));
     spans.push(Span::styled("● ", Style::default().fg(info.dot_color)));
 
     if info.is_idle && info.temp == 0 {
-        spans.push(Span::styled(format!("{} Idle", info.label), Style::default().fg(theme.dim)));
+        spans.push(Span::styled(
+            format!("{} Idle", info.label),
+            Style::default().fg(theme.dim),
+        ));
         let cur_len = 2 + 2 + info.label.len() + 5;
         if col_w >= cur_len + 10 {
             spans.push(Span::raw("   "));
@@ -123,18 +122,32 @@ fn format_temp_legend(
     } else {
         spans.push(Span::styled(
             format!("{} {}°C", info.label, info.temp),
-            Style::default().fg(theme.temp_color(info.temp)).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(theme.temp_color(info.temp))
+                .add_modifier(Modifier::BOLD),
         ));
 
-        let peak = info.history.iter().copied().max().unwrap_or(info.temp as u64).max(info.temp as u64) as u32;
+        let peak = info
+            .history
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(info.temp as u64)
+            .max(info.temp as u64) as u32;
         if col_w >= 28 {
             spans.push(Span::raw("   "));
-            spans.push(Span::styled(format!("Peak {peak}°C"), Style::default().fg(theme.dim)));
+            spans.push(Span::styled(
+                format!("Peak {peak}°C"),
+                Style::default().fg(theme.dim),
+            ));
         }
 
         if col_w >= 39 && info.rpm > 0 {
             spans.push(Span::raw("   "));
-            spans.push(Span::styled(format!("{} rpm", info.rpm), Style::default().fg(theme.dim)));
+            spans.push(Span::styled(
+                format!("{} rpm", info.rpm),
+                Style::default().fg(theme.dim),
+            ));
         }
     }
 
@@ -230,10 +243,16 @@ fn render_two_temp_charts(
     // 3. Bottom Axis Row (7 spaces + 1 corner = 8 chars, exactly aligning with │ above)
     let bottom_spans = vec![
         Span::styled("       └", Style::default().fg(Color::Rgb(65, 75, 85))),
-        Span::styled("─".repeat(plot_w_left), Style::default().fg(Color::Rgb(65, 75, 85))),
+        Span::styled(
+            "─".repeat(plot_w_left),
+            Style::default().fg(Color::Rgb(65, 75, 85)),
+        ),
         Span::raw(" ".repeat(gap)),
         Span::styled("       └", Style::default().fg(Color::Rgb(65, 75, 85))),
-        Span::styled("─".repeat(plot_w_right), Style::default().fg(Color::Rgb(65, 75, 85))),
+        Span::styled(
+            "─".repeat(plot_w_right),
+            Style::default().fg(Color::Rgb(65, 75, 85)),
+        ),
     ];
     lines.push(Line::from(bottom_spans));
 
@@ -289,17 +308,28 @@ pub fn render_dashboard<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect
     let cpu_empty = bar_w.saturating_sub(cpu_filled);
     let cpu_bar_spans = vec![
         Span::styled("━".repeat(cpu_filled), Style::default().fg(theme.accent)),
-        Span::styled("─".repeat(cpu_empty), Style::default().fg(Theme::track_color())),
+        Span::styled(
+            "─".repeat(cpu_empty),
+            Style::default().fg(Theme::track_color()),
+        ),
     ];
     let cpu_extras = vec![
-        Span::styled(format!("{cpu_temp:>2}°C"), Style::default().fg(theme.temp_color(cpu_temp)).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            format!("{cpu_temp:>2}°C"),
+            Style::default()
+                .fg(theme.temp_color(cpu_temp))
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw("   "),
         Span::styled(format!("{cpu_rpm:>4} rpm"), Style::default().fg(theme.dim)),
     ];
 
     lines.push(grid_row(
         "CPU",
-        vec![Span::styled(format!("{cpu_usage}%"), Style::default().fg(theme.fg))],
+        vec![Span::styled(
+            format!("{cpu_usage}%"),
+            Style::default().fg(theme.fg),
+        )],
         cpu_bar_spans,
         cpu_extras,
         false,
@@ -325,30 +355,48 @@ pub fn render_dashboard<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect
     // -------------------------------------------------------------------------
     lines.push(section_rule("Graphics", width, theme));
 
-    let is_suspended = app.sensors.dgpu_power_state.eq_ignore_ascii_case("suspended")
+    let is_suspended = app
+        .sensors
+        .dgpu_power_state
+        .eq_ignore_ascii_case("suspended")
         || app.sensors.dgpu_power_state.eq_ignore_ascii_case("d3cold");
-    let gpu_usage = if is_suspended { 0 } else { app.sensors.gpu_usage_percent.unwrap_or(0).clamp(0, 100) };
+    let gpu_usage = if is_suspended {
+        0
+    } else {
+        app.sensors.gpu_usage_percent.unwrap_or(0).clamp(0, 100)
+    };
     let gpu_temp = app.sensors.gpu_temp_c.unwrap_or(0);
     let gpu_rpm = app.sensors.gpu_fan_rpm.unwrap_or(0);
 
     let gpu_val_spans = if is_suspended || gpu_usage == 0 {
         vec![Span::styled("Idle", Style::default().fg(theme.dim))]
     } else {
-        vec![Span::styled(format!("{gpu_usage}%"), Style::default().fg(theme.fg))]
+        vec![Span::styled(
+            format!("{gpu_usage}%"),
+            Style::default().fg(theme.fg),
+        )]
     };
 
     let gpu_filled = (gpu_usage as usize * bar_w) / 100;
     let gpu_empty = bar_w.saturating_sub(gpu_filled);
     let gpu_bar_spans = vec![
         Span::styled("━".repeat(gpu_filled), Style::default().fg(theme.accent)),
-        Span::styled("─".repeat(gpu_empty), Style::default().fg(Theme::track_color())),
+        Span::styled(
+            "─".repeat(gpu_empty),
+            Style::default().fg(Theme::track_color()),
+        ),
     ];
 
     let gpu_extras = if is_suspended || gpu_temp == 0 {
         vec![Span::styled("D3cold", Style::default().fg(theme.dim))]
     } else {
         vec![
-            Span::styled(format!("{gpu_temp:>2}°C"), Style::default().fg(theme.temp_color(gpu_temp)).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                format!("{gpu_temp:>2}°C"),
+                Style::default()
+                    .fg(theme.temp_color(gpu_temp))
+                    .add_modifier(Modifier::BOLD),
+            ),
             Span::raw("   "),
             Span::styled(format!("{gpu_rpm:>4} rpm"), Style::default().fg(theme.dim)),
         ]
@@ -365,9 +413,15 @@ pub fn render_dashboard<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect
         theme,
     ));
     let gpu_detail = if is_suspended {
-        format!("{gpu_name: <23}   ·   D3cold (0 W)", gpu_name = "RTX 5050 Mobile")
+        format!(
+            "{gpu_name: <23}   ·   D3cold (0 W)",
+            gpu_name = "RTX 5050 Mobile"
+        )
     } else if let Some(w) = app.sensors.gpu_power_w {
-        format!("{gpu_name: <23}   ·   {w:>2.0} W", gpu_name = "RTX 5050 Mobile")
+        format!(
+            "{gpu_name: <23}   ·   {w:>2.0} W",
+            gpu_name = "RTX 5050 Mobile"
+        )
     } else {
         "RTX 5050 Mobile".to_string()
     };
@@ -392,14 +446,23 @@ pub fn render_dashboard<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect
     let ram_empty = bar_w.saturating_sub(ram_filled);
     let ram_bar_spans = vec![
         Span::styled("━".repeat(ram_filled), Style::default().fg(theme.accent)),
-        Span::styled("─".repeat(ram_empty), Style::default().fg(Theme::track_color())),
+        Span::styled(
+            "─".repeat(ram_empty),
+            Style::default().fg(Theme::track_color()),
+        ),
     ];
 
     lines.push(grid_row(
         "RAM",
-        vec![Span::styled(format!("{ram_used:.1} / {ram_total:.1} GiB"), Style::default().fg(theme.fg))],
+        vec![Span::styled(
+            format!("{ram_used:.1} / {ram_total:.1} GiB"),
+            Style::default().fg(theme.fg),
+        )],
         ram_bar_spans,
-        vec![Span::styled(format!("{ram_pct}%"), Style::default().fg(theme.dim))],
+        vec![Span::styled(
+            format!("{ram_pct}%"),
+            Style::default().fg(theme.dim),
+        )],
         false,
         label_w,
         val_w,
@@ -414,8 +477,15 @@ pub fn render_dashboard<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect
     // -------------------------------------------------------------------------
     lines.push(section_rule("Battery", width, theme));
 
-    let bat_pct = app.sensors.battery_charge_percent.unwrap_or(60).clamp(0, 100);
-    let is_discharging = app.sensors.battery_status.eq_ignore_ascii_case("discharging");
+    let bat_pct = app
+        .sensors
+        .battery_charge_percent
+        .unwrap_or(60)
+        .clamp(0, 100);
+    let is_discharging = app
+        .sensors
+        .battery_status
+        .eq_ignore_ascii_case("discharging");
     let bat_color = theme.battery_color(bat_pct, is_discharging);
 
     let bat_filled = (bat_pct as usize * bar_w) / 100;
@@ -464,10 +534,11 @@ pub fn render_dashboard<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect
 
     lines.push(grid_row(
         "Battery",
-        vec![Span::styled(format!("{bat_pct}%"), Style::default().fg(theme.fg))],
-        vec![
-            Span::styled(bat_bar_str, Style::default().fg(bat_color)),
-        ],
+        vec![Span::styled(
+            format!("{bat_pct}%"),
+            Style::default().fg(theme.fg),
+        )],
+        vec![Span::styled(bat_bar_str, Style::default().fg(bat_color))],
         vec![Span::styled(bat_status_text, Style::default().fg(theme.fg))],
         false,
         label_w,
@@ -478,9 +549,15 @@ pub fn render_dashboard<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect
     let health_pct = app.sensors.battery_health_percent.unwrap_or(98);
     let mut bat_details = vec![
         Span::raw("  "),
-        Span::styled(format!("Limit {}%", app.charge_limit), Style::default().fg(theme.dim)),
+        Span::styled(
+            format!("Limit {}%", app.charge_limit),
+            Style::default().fg(theme.dim),
+        ),
         Span::styled("   ·   ", Style::default().fg(Color::Rgb(70, 75, 85))),
-        Span::styled(format!("Health {}%", health_pct), Style::default().fg(theme.dim)),
+        Span::styled(
+            format!("Health {}%", health_pct),
+            Style::default().fg(theme.dim),
+        ),
     ];
     if is_discharging {
         if let Some(w) = app.sensors.battery_power_w {
@@ -491,17 +568,35 @@ pub fn render_dashboard<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect
             } else {
                 theme.ok
             };
-            bat_details.push(Span::styled("   ·   ", Style::default().fg(Color::Rgb(70, 75, 85))));
-            bat_details.push(Span::styled(format!("{w:.1} W discharge"), Style::default().fg(pwr_col)));
+            bat_details.push(Span::styled(
+                "   ·   ",
+                Style::default().fg(Color::Rgb(70, 75, 85)),
+            ));
+            bat_details.push(Span::styled(
+                format!("{w:.1} W discharge"),
+                Style::default().fg(pwr_col),
+            ));
         }
     } else if app.sensors.battery_status.eq_ignore_ascii_case("charging") {
         if let Some(w) = app.sensors.battery_power_w {
-            bat_details.push(Span::styled("   ·   ", Style::default().fg(Color::Rgb(70, 75, 85))));
-            bat_details.push(Span::styled(format!("+{w:.1} W charge"), Style::default().fg(theme.ok)));
+            bat_details.push(Span::styled(
+                "   ·   ",
+                Style::default().fg(Color::Rgb(70, 75, 85)),
+            ));
+            bat_details.push(Span::styled(
+                format!("+{w:.1} W charge"),
+                Style::default().fg(theme.ok),
+            ));
         }
     } else {
-        bat_details.push(Span::styled("   ·   ", Style::default().fg(Color::Rgb(70, 75, 85))));
-        bat_details.push(Span::styled("AC Wall Power", Style::default().fg(theme.dim)));
+        bat_details.push(Span::styled(
+            "   ·   ",
+            Style::default().fg(Color::Rgb(70, 75, 85)),
+        ));
+        bat_details.push(Span::styled(
+            "AC Wall Power",
+            Style::default().fg(theme.dim),
+        ));
     }
     lines.push(Line::from(bat_details));
     for _ in 0..spacers[3] {

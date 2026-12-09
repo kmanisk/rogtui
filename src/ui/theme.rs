@@ -93,7 +93,6 @@ impl Theme {
         let mut theme_name = "Theme".to_string();
 
         if let Some(home_path) = home {
-
             // 1. Primary: Parse ~/.local/state/theme/colors.sh
             let colors_sh = home_path.join(".local/state/theme/colors.sh");
             if let Ok(content) = fs::read_to_string(&colors_sh) {
@@ -187,7 +186,10 @@ impl Theme {
                 for line in content.lines() {
                     if line.contains("active_border") {
                         for part in line.split(['(', ')', ' ', ',']) {
-                            let clean = part.trim().trim_start_matches("rgba").trim_start_matches("rgb");
+                            let clean = part
+                                .trim()
+                                .trim_start_matches("rgba")
+                                .trim_start_matches("rgb");
                             if let Ok(col) = RgbColor::from_hex(clean) {
                                 let (_, s, v) = col.to_hsv();
                                 if s >= 18.0 && v >= 20.0 {

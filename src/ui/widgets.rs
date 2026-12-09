@@ -34,12 +34,22 @@ pub fn section_rule(title: &str, width: usize, theme: &Theme) -> Line<'static> {
     };
     Line::from(vec![
         Span::raw("  "),
-        Span::styled(prefix, Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            prefix,
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::styled(fill, Style::default().fg(Color::Rgb(70, 75, 85))),
     ])
 }
 
-pub fn distribute_spacers(available: usize, content_len: usize, gaps: usize, max_gap: usize) -> Vec<usize> {
+pub fn distribute_spacers(
+    available: usize,
+    content_len: usize,
+    gaps: usize,
+    max_gap: usize,
+) -> Vec<usize> {
     if gaps == 0 {
         return Vec::new();
     }
@@ -69,7 +79,12 @@ pub fn label_value_row(
 ) -> Line<'static> {
     let mut spans = Vec::new();
     if is_selected {
-        spans.push(Span::styled("▌ ", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)));
+        spans.push(Span::styled(
+            "▌ ",
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ));
         spans.push(Span::styled(
             format!("{label: <width$} ", width = label_width),
             Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
@@ -128,7 +143,9 @@ pub fn segmented_control(
             if is_row_selected {
                 spans.push(Span::styled(
                     format!("[{opt}]"),
-                    Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(theme.accent)
+                        .add_modifier(Modifier::BOLD),
                 ));
             } else {
                 spans.push(Span::styled(
@@ -159,7 +176,12 @@ pub fn grid_row(
 ) -> Line<'static> {
     let mut spans = Vec::new();
     if is_selected {
-        spans.push(Span::styled("▌ ", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)));
+        spans.push(Span::styled(
+            "▌ ",
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ));
         spans.push(Span::styled(
             format!("{label: <width$}", width = label_w),
             Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
@@ -251,22 +273,38 @@ pub fn charge_limit_slider(
     let mut spans = Vec::new();
     spans.push(Span::styled("40 ", Style::default().fg(theme.dim)));
 
-    let tick_60_idx = (((60.0 - min) / (max - min)) * (width.saturating_sub(1)) as f32).round() as usize;
-    let tick_80_idx = (((80.0 - min) / (max - min)) * (width.saturating_sub(1)) as f32).round() as usize;
+    let tick_60_idx =
+        (((60.0 - min) / (max - min)) * (width.saturating_sub(1)) as f32).round() as usize;
+    let tick_80_idx =
+        (((80.0 - min) / (max - min)) * (width.saturating_sub(1)) as f32).round() as usize;
     let thumb_idx = (ratio * (width.saturating_sub(1)) as f32).round() as usize;
 
     for i in 0..width {
         if i == thumb_idx {
             spans.push(Span::styled(
                 "◆",
-                Style::default().fg(if is_selected { theme.accent } else { theme.fg }).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(if is_selected { theme.accent } else { theme.fg })
+                    .add_modifier(Modifier::BOLD),
             ));
         } else if i < thumb_idx {
-            let ch = if i == tick_60_idx || i == tick_80_idx { "╵" } else { "━" };
+            let ch = if i == tick_60_idx || i == tick_80_idx {
+                "╵"
+            } else {
+                "━"
+            };
             spans.push(Span::styled(ch, Style::default().fg(filled_col)));
         } else {
-            let ch = if i == tick_60_idx || i == tick_80_idx { "╷" } else { "─" };
-            let col = if i == tick_60_idx || i == tick_80_idx { theme.dim } else { track_col };
+            let ch = if i == tick_60_idx || i == tick_80_idx {
+                "╷"
+            } else {
+                "─"
+            };
+            let col = if i == tick_60_idx || i == tick_80_idx {
+                theme.dim
+            } else {
+                track_col
+            };
             spans.push(Span::styled(ch, Style::default().fg(col)));
         }
     }
@@ -339,7 +377,10 @@ pub fn render_gauge(
     let filled_blocks = (p * width + 50) / 100;
 
     let mut spans = Vec::new();
-    spans.push(Span::styled(format!("  {label: <14}: "), Style::default().fg(theme.dim)));
+    spans.push(Span::styled(
+        format!("  {label: <14}: "),
+        Style::default().fg(theme.dim),
+    ));
 
     let empty_color = Color::Rgb(55, 60, 68);
     let is_battery = label.to_ascii_lowercase().contains("battery");
@@ -368,7 +409,10 @@ pub fn render_gauge(
         }
     }
 
-    spans.push(Span::styled(format!("  {val_str}"), Style::default().fg(theme.fg).add_modifier(Modifier::BOLD)));
+    spans.push(Span::styled(
+        format!("  {val_str}"),
+        Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
+    ));
     Line::from(spans)
 }
 
@@ -425,10 +469,20 @@ pub fn render_footer<B: Backend>(f: &mut Frame, area: Rect, app: &AppState<B>, t
     let width = area.width as usize;
 
     let right_spans = vec![
-        Span::styled("?", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "?",
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw(" "),
         Span::styled("help  ", Style::default().fg(theme.dim)),
-        Span::styled("q", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "q",
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw(" "),
         Span::styled("quit  ", Style::default().fg(theme.dim)),
     ];
@@ -446,9 +500,15 @@ pub fn render_footer<B: Backend>(f: &mut Frame, area: Rect, app: &AppState<B>, t
             msg.clone()
         };
         let (prefix, style) = if *is_error {
-            ("[!]", Style::default().fg(theme.err).add_modifier(Modifier::BOLD))
+            (
+                "[!]",
+                Style::default().fg(theme.err).add_modifier(Modifier::BOLD),
+            )
         } else {
-            ("[ok]", Style::default().fg(theme.ok).add_modifier(Modifier::BOLD))
+            (
+                "[ok]",
+                Style::default().fg(theme.ok).add_modifier(Modifier::BOLD),
+            )
         };
         status_spans.push(Span::styled(prefix, style));
         status_spans.push(Span::raw(" "));
@@ -457,12 +517,18 @@ pub fn render_footer<B: Backend>(f: &mut Frame, area: Rect, app: &AppState<B>, t
     } else if let Some((clamp_hint, _)) = &app.fan_clamp_hint {
         let max_hint_len = width.saturating_sub(right_len + 16);
         let clean_hint = if clamp_hint.chars().count() > max_hint_len {
-            let truncated: String = clamp_hint.chars().take(max_hint_len.saturating_sub(1)).collect();
+            let truncated: String = clamp_hint
+                .chars()
+                .take(max_hint_len.saturating_sub(1))
+                .collect();
             format!("{truncated}…")
         } else {
             clamp_hint.clone()
         };
-        status_spans.push(Span::styled(clean_hint.clone(), Style::default().fg(theme.warn)));
+        status_spans.push(Span::styled(
+            clean_hint.clone(),
+            Style::default().fg(theme.warn),
+        ));
         status_len = clean_hint.chars().count();
     }
 
@@ -480,11 +546,7 @@ pub fn render_footer<B: Backend>(f: &mut Frame, area: Rect, app: &AppState<B>, t
                 ("p", "cycle profile"),
                 ("Tab", "next tab"),
             ],
-            ActiveTab::Power => vec![
-                ("h/l", "adjust"),
-                ("Space", "toggle"),
-                ("Tab", "next tab"),
-            ],
+            ActiveTab::Power => vec![("h/l", "adjust"), ("Space", "toggle"), ("Tab", "next tab")],
             ActiveTab::FanCurves => vec![
                 ("j/k", "point"),
                 ("h/l", "adjust"),
@@ -524,17 +586,23 @@ pub fn render_footer<B: Backend>(f: &mut Frame, area: Rect, app: &AppState<B>, t
 
     let mut left_spans = vec![Span::raw("  ")];
     let mut left_len = 2;
-    let max_keybind_width = width.saturating_sub(right_len + status_len + if status_len > 0 { 4 } else { 2 });
+    let max_keybind_width =
+        width.saturating_sub(right_len + status_len + if status_len > 0 { 4 } else { 2 });
 
     for (k, a) in &keybinds {
         let entry_len = k.len() + a.len() + 3;
         if left_len + entry_len <= max_keybind_width {
             left_spans.push(Span::styled(
                 *k,
-                Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
             ));
             left_spans.push(Span::raw(" "));
-            left_spans.push(Span::styled(format!("{a}  "), Style::default().fg(theme.dim)));
+            left_spans.push(Span::styled(
+                format!("{a}  "),
+                Style::default().fg(theme.dim),
+            ));
             left_len += entry_len;
         }
     }
@@ -544,10 +612,15 @@ pub fn render_footer<B: Backend>(f: &mut Frame, area: Rect, app: &AppState<B>, t
         let primary_len = k.len() + a.len() + 3;
         left_spans.push(Span::styled(
             k,
-            Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
         ));
         left_spans.push(Span::raw(" "));
-        left_spans.push(Span::styled(format!("{a}  "), Style::default().fg(theme.dim)));
+        left_spans.push(Span::styled(
+            format!("{a}  "),
+            Style::default().fg(theme.dim),
+        ));
         left_len += primary_len;
 
         let max_status = width.saturating_sub(right_len + left_len + 4);
@@ -569,7 +642,9 @@ pub fn render_footer<B: Backend>(f: &mut Frame, area: Rect, app: &AppState<B>, t
 
     let mut total_spans = left_spans;
     if status_len > 0 {
-        let pad_before = width.saturating_sub(left_len + status_len + right_len + 2).max(1);
+        let pad_before = width
+            .saturating_sub(left_len + status_len + right_len + 2)
+            .max(1);
         total_spans.push(Span::raw(" ".repeat(pad_before)));
         total_spans.extend(status_spans);
         total_spans.push(Span::raw("  "));
@@ -619,25 +694,35 @@ pub fn render_confirm_modal(f: &mut Frame, prompt: &str, area: Rect, theme: &The
 
     let lines = vec![
         Line::from(""),
-        Line::from(Span::styled(prompt.to_string(), Style::default().fg(theme.fg).add_modifier(Modifier::BOLD))),
+        Line::from(Span::styled(
+            prompt.to_string(),
+            Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
+        )),
         Line::from(""),
         Line::from(vec![
-            Span::styled("Enter / y", Style::default().fg(theme.ok).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "Enter / y",
+                Style::default().fg(theme.ok).add_modifier(Modifier::BOLD),
+            ),
             Span::styled(" Confirm   ·   ", Style::default().fg(theme.dim)),
-            Span::styled("n / Esc", Style::default().fg(theme.err).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "n / Esc",
+                Style::default().fg(theme.err).add_modifier(Modifier::BOLD),
+            ),
             Span::styled(" Cancel", Style::default().fg(theme.dim)),
         ]),
     ];
 
-    let widget = Paragraph::new(lines)
-        .alignment(Alignment::Center)
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(theme.warn))
-                .title(Span::styled(" Confirm ", Style::default().fg(theme.warn).add_modifier(Modifier::BOLD))),
-        );
+    let widget = Paragraph::new(lines).alignment(Alignment::Center).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(theme.warn))
+            .title(Span::styled(
+                " Confirm ",
+                Style::default().fg(theme.warn).add_modifier(Modifier::BOLD),
+            )),
+    );
     f.render_widget(widget, popup_area);
 }
 
@@ -648,10 +733,15 @@ pub fn render_help_overlay(f: &mut Frame, area: Rect, current_tab: ActiveTab, th
     let mut help_lines = vec![
         Line::from(Span::styled(
             "  Keyboard Controls",
-            Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
-        Line::from(Span::styled("  -- Global --", Style::default().fg(theme.dim))),
+        Line::from(Span::styled(
+            "  -- Global --",
+            Style::default().fg(theme.dim),
+        )),
         Line::from(vec![
             Span::styled("  1 .. 5           : ", Style::default().fg(theme.warn)),
             Span::raw("Direct jump to tab (Dash, Power, Fan, RGB, System)"),
@@ -677,7 +767,10 @@ pub fn render_help_overlay(f: &mut Frame, area: Rect, current_tab: ActiveTab, th
 
     match current_tab {
         ActiveTab::Dashboard => {
-            help_lines.push(Line::from(Span::styled("  -- Dash --", Style::default().fg(theme.dim))));
+            help_lines.push(Line::from(Span::styled(
+                "  -- Dash --",
+                Style::default().fg(theme.dim),
+            )));
             help_lines.push(Line::from(vec![
                 Span::styled("  h / l or L/R     : ", Style::default().fg(theme.warn)),
                 Span::raw("Previous / next active platform profile"),
@@ -688,7 +781,10 @@ pub fn render_help_overlay(f: &mut Frame, area: Rect, current_tab: ActiveTab, th
             ]));
         }
         ActiveTab::Power => {
-            help_lines.push(Line::from(Span::styled("  -- Power --", Style::default().fg(theme.dim))));
+            help_lines.push(Line::from(Span::styled(
+                "  -- Power --",
+                Style::default().fg(theme.dim),
+            )));
             help_lines.push(Line::from(vec![
                 Span::styled("  j / k or Up/Down : ", Style::default().fg(theme.warn)),
                 Span::raw("Select configuration row"),
@@ -703,7 +799,10 @@ pub fn render_help_overlay(f: &mut Frame, area: Rect, current_tab: ActiveTab, th
             ]));
         }
         ActiveTab::FanCurves => {
-            help_lines.push(Line::from(Span::styled("  -- Fan --", Style::default().fg(theme.dim))));
+            help_lines.push(Line::from(Span::styled(
+                "  -- Fan --",
+                Style::default().fg(theme.dim),
+            )));
             help_lines.push(Line::from(vec![
                 Span::styled("  h / l or L/R     : ", Style::default().fg(theme.warn)),
                 Span::raw("Select previous / next curve point"),
@@ -730,7 +829,10 @@ pub fn render_help_overlay(f: &mut Frame, area: Rect, current_tab: ActiveTab, th
             ]));
         }
         ActiveTab::Aura => {
-            help_lines.push(Line::from(Span::styled("  -- RGB --", Style::default().fg(theme.dim))));
+            help_lines.push(Line::from(Span::styled(
+                "  -- RGB --",
+                Style::default().fg(theme.dim),
+            )));
             help_lines.push(Line::from(vec![
                 Span::styled("  j / k or Up/Down : ", Style::default().fg(theme.warn)),
                 Span::raw("Select row"),
@@ -749,7 +851,10 @@ pub fn render_help_overlay(f: &mut Frame, area: Rect, current_tab: ActiveTab, th
             ]));
         }
         ActiveTab::System => {
-            help_lines.push(Line::from(Span::styled("  -- System --", Style::default().fg(theme.dim))));
+            help_lines.push(Line::from(Span::styled(
+                "  -- System --",
+                Style::default().fg(theme.dim),
+            )));
             help_lines.push(Line::from(vec![
                 Span::styled("  j / k or Up/Down : ", Style::default().fg(theme.warn)),
                 Span::raw("Select row"),
@@ -766,14 +871,22 @@ pub fn render_help_overlay(f: &mut Frame, area: Rect, current_tab: ActiveTab, th
     }
 
     help_lines.push(Line::from(""));
-    help_lines.push(Line::from(Span::styled("  Press Esc or '?' to close.", Style::default().fg(theme.dim))));
+    help_lines.push(Line::from(Span::styled(
+        "  Press Esc or '?' to close.",
+        Style::default().fg(theme.dim),
+    )));
 
     let widget = Paragraph::new(help_lines).block(
         Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(theme.accent))
-            .title(Span::styled(" Help ", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD))),
+            .title(Span::styled(
+                " Help ",
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            )),
     );
     f.render_widget(widget, popup_area);
 }

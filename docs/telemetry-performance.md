@@ -121,3 +121,100 @@ All 61 automated tests, all-target check, Clippy (existing warnings),
 release build and git diff --check passed. The locally installed binary
 was atomically replaced and passed --check; the prior executable was
 retained for rollback. No version bump, new service or release publication.
+
+## Phase 3 / v0.1.4: idle scheduling and capture reliability
+
+- Non-animated or disabled RGB uses a 250 ms UI housekeeping deadline instead
+  of 50 ms; active animations retain 50 ms polling, and direct key/resize
+  handling remains event-driven. External RGB/theme and AC state changes may
+  now take up to a polling interval plus processing time to be observed.
+- App initialization already reads the first sensor snapshot; the UI no
+  longer repeats it immediately. Dynamic effect theme color reads are cached
+  for 250 ms (the existing theme-file change check refreshes the cache).
+- Voice-only capture avoids the unused music filter-bank calculations.
+  Ambient capture reuses a bounded 16 KiB initial frame buffer (1 MiB maximum),
+  with the existing crop, scale, saturation, smoothing and interval.
+- Capture processes are tracked by owned Child handles. Stop terminates and
+  reaps the child before joining its reader; EOF exits rather than polling a
+  dead stream. Failed audio source retries are throttled to at most 1 Hz
+  for the same source role. Ambient sleep is interruptible. Hardware RGB
+  mode selection and brightness-off stop capture workers immediately.
+- Mock mode cannot start real capture workers, read/write persistent RGB
+  state, or register/stop/start the live RGB daemon. Terminal restoration
+  also runs on returned initialization errors. Daemon handoff follows UI
+  unregister and worker teardown.
+- Manual and AC-policy profile changes reload fan curves; an automatic
+  transition invalidates stale confirmations and discards staged old-profile
+  edits with a status message. Failed writes do not falsely update profile
+  or charge-limit state. RGB deduplication records only successful writes.
+- Removed unused direct thiserror dependency, applied rustfmt, fixed Clippy
+  warnings; no new dependency or compiler-flag change.
+
+### Idle comparison
+
+Three 6-second isolated mock RGB-tab runs per build, 104x30 PTY, no-color,
+prior installed 0.1.3 versus 0.1.4 candidate (scheduler changes; subsequent
+release safety fixes do not alter the measured idle path).
+
+| Metric | Before median | After median |
+|---|---:|---:|
+| Context switches/s (main thread) | 38.00 | 8.67 |
+| Process CPU (% of one core) | 1.000 | 0.167 |
+| PSS (KiB) | 2505 | 2478 |
+| Time to first Profile text (ms) | 2.24 | 1.49 |
+
+Raw tuples (first-frame ms, main-thread context switches/s, process CPU
+percent, PSS KiB):
+- Before: (2.24,37.0,1.167,2493), (4.43,39.5,1.0,2505),
+  (1.48,38.0,1.0,2517).
+- After: (4.8,8.17,0.167,2420), (1.49,8.67,0.0,2514),
+  (1.37,8.67,0.167,2478).
+
+The context switch metric is a proxy, not a direct scheduler wakeup trace;
+CPU accounting is coarse, startup samples noisy. Reproduce mock runs with
+`python examples/idle_bench.py /path/to/rogtui 6`. No statistically robust
+startup claim, real game FPS claim or active RGB CPU reduction claimed.
+The synthetic worker tests exercise actual child lifecycle and frame handling;
+physical microphone/display capture quality and prolonged gaming load remain
+unqualified. Ambient still spawns grim for each frame; its external capture
+cost has not been replaced or benchmarked.
+
+### Qualification
+
+69 tests passed in both debug and release. Strict Clippy (--all-targets
+--all-features -- -D warnings), cargo fmt --all --check, cargo check
+--all-targets, locked release build, compatibility audit and git diff --check
+passed. Synthetic tests cover EOF, capture termination, bounded frame reuse,
+ambient color, scheduler policy, AC transitions and existing keyboard/fan
+guard behavior. A 62.4-second mock PTY soak completed 16 tab/profile/resize
+cycles, exited cleanly and created no capture children or persistent RGB
+state. This is a bounded smoke soak, not multi-hour stability certification.
+
+Skills used: Rust engineering, performance, Ratatui, testing, ownership and
+concurrency; measurement-first and minimal dependencies. Version bumped in
+Cargo manifest, lockfile and PKGBUILD; local AGENTS/HANDOFF excluded from
+crate package.
+
+### Live-backend idle comparison
+
+Same PTY benchmark, with actual ASUS D-Bus and sensor initialization and
+temporary HOME. Three 6-second RGB-tab samples per build; AC remained
+connected, platform profile Balanced and charge limit 60% preserved.
+No capture effects were enabled.
+
+| Metric | Before median | After median |
+|---|---:|---:|
+| Main-thread context switches/s | 37.17 | 10.00 |
+| Process CPU (% of one core) | 1.000 | 0.167 |
+| PSS (KiB) | 29226 | 30206 |
+| First Profile text (ms) | 65.38 | 86.33 |
+
+Raw tuples:
+- Before: (65.38,38.17,1.0,29091), (91.53,37.17,1.0,29243),
+  (63.01,36.83,1.167,29226).
+- After: (42.33,10.0,0.167,30206), (93.49,8.67,0.167,30146),
+  (86.33,10.33,0.333,30246).
+
+Main-thread context switches fell 73.1%; measured process CPU fell 83.3%.
+Live PSS rose about 0.96 MiB and startup results were noisy (median higher),
+so neither memory nor startup improvement is claimed.

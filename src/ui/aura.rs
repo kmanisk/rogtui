@@ -7,8 +7,8 @@ use ratatui::{
 };
 
 use crate::app::AppState;
-use crate::backend::Backend;
 use crate::backend::types::{RgbColor, SoftwareEffect};
+use crate::backend::Backend;
 use crate::ui::widgets::{
     choice_widget, label_value_row, panel_block, section_rule, segmented_control,
     slider_widget_tinted, toggle_widget,
@@ -133,12 +133,22 @@ pub fn is_aura_field_supported<B: Backend>(app: &AppState<B>, field: usize) -> b
     }
 
     let mode_idx = get_current_mode_index(app);
-    let is_firmware_breathe = app.active_software_effect == SoftwareEffect::None && app.aura_mode == 1;
-    let is_firmware_rainbow = app.active_software_effect == SoftwareEffect::None && app.aura_mode == 2;
-    let is_animated = mode_idx == 3 || mode_idx == 4 || mode_idx == 5 || mode_idx == 6 || mode_idx == 7 || mode_idx == 9 || is_firmware_breathe || is_firmware_rainbow;
+    let is_firmware_breathe =
+        app.active_software_effect == SoftwareEffect::None && app.aura_mode == 1;
+    let is_firmware_rainbow =
+        app.active_software_effect == SoftwareEffect::None && app.aura_mode == 2;
+    let is_animated = mode_idx == 3
+        || mode_idx == 4
+        || mode_idx == 5
+        || mode_idx == 6
+        || mode_idx == 7
+        || mode_idx == 9
+        || is_firmware_breathe
+        || is_firmware_rainbow;
     let is_voice_pulse = app.active_software_effect == SoftwareEffect::VoicePulse;
     let has_direction = mode_idx == 4 || is_firmware_rainbow;
-    let is_custom_color = get_active_preset_name(app.aura_data.color1) == "Custom" || app.hex_input_buffer.is_some();
+    let is_custom_color =
+        get_active_preset_name(app.aura_data.color1) == "Custom" || app.hex_input_buffer.is_some();
 
     match field {
         0 | 1 | 9..=12 => true,
@@ -168,7 +178,13 @@ pub fn render_aura<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
     let brightness_opts = ["Off", "Low", "Med", "High"];
     let b_idx = app.aura_brightness.clamp(0, 3) as usize;
     let b_spans = segmented_control(&brightness_opts, b_idx, app.aura_selected_field == 0, theme);
-    lines.push(label_value_row("Brightness", b_spans, app.aura_selected_field == 0, label_width, theme));
+    lines.push(label_value_row(
+        "Brightness",
+        b_spans,
+        app.aura_selected_field == 0,
+        label_width,
+        theme,
+    ));
 
     // When brightness is Off, keyboard LEDs are turned off. Show clear disabled indicator without mode selection option.
     if app.aura_brightness == 0 {
@@ -177,7 +193,10 @@ pub fn render_aura<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
             vec![
                 Span::styled("Disabled", Style::default().fg(theme.dim)),
                 Span::raw("   "),
-                Span::styled("(Turn brightness on to configure modes)", Style::default().fg(theme.dim)),
+                Span::styled(
+                    "(Turn brightness on to configure modes)",
+                    Style::default().fg(theme.dim),
+                ),
             ],
             false,
             label_width,
@@ -186,11 +205,25 @@ pub fn render_aura<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
     } else {
         // Row 1: Mode
         let mode_names = [
-            "Static", "Breathe", "Rainbow", "Pulse",
-            "Rainbow Wave", "Color Cycle", "Fire Flicker", "Clouds",
-            "Theme Sync", "Strobe", "Voice Pulse", "Audio Pulse",
-            "Audio Wave", "Ambient Screen Sync", "Ambient Audio Sync", "Heatmap", "GPU Mode",
-            "Battery Status", "CPU Load",
+            "Static",
+            "Breathe",
+            "Rainbow",
+            "Pulse",
+            "Rainbow Wave",
+            "Color Cycle",
+            "Fire Flicker",
+            "Clouds",
+            "Theme Sync",
+            "Strobe",
+            "Voice Pulse",
+            "Audio Pulse",
+            "Audio Wave",
+            "Ambient Screen Sync",
+            "Ambient Audio Sync",
+            "Heatmap",
+            "GPU Mode",
+            "Battery Status",
+            "CPU Load",
         ];
         let mode_idx = get_current_mode_index(app);
         let mode_name = mode_names.get(mode_idx).unwrap_or(&"Static");
@@ -227,9 +260,18 @@ pub fn render_aura<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
                 mode_desc
             };
             mode_spans.push(Span::raw("   "));
-            mode_spans.push(Span::styled(display_desc.to_string(), Style::default().fg(theme.dim)));
+            mode_spans.push(Span::styled(
+                display_desc.to_string(),
+                Style::default().fg(theme.dim),
+            ));
         }
-        lines.push(label_value_row("Mode", mode_spans, app.aura_selected_field == 1, label_width, theme));
+        lines.push(label_value_row(
+            "Mode",
+            mode_spans,
+            app.aura_selected_field == 1,
+            label_width,
+            theme,
+        ));
 
         // Optional Speed & Direction or Voice Sensitivity if supported by active mode
         if is_aura_field_supported(app, 7) {
@@ -260,16 +302,42 @@ pub fn render_aura<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
                         .add_modifier(Modifier::BOLD),
                 ));
                 sens_spans.push(Span::styled(meter_empty, Style::default().fg(theme.dim)));
-                sens_spans.push(Span::styled(format!("] {raw_mic}%"), Style::default().fg(theme.fg)));
-                lines.push(label_value_row("Mic sensitivity", sens_spans, app.aura_selected_field == 7, label_width, theme));
+                sens_spans.push(Span::styled(
+                    format!("] {raw_mic}%"),
+                    Style::default().fg(theme.fg),
+                ));
+                lines.push(label_value_row(
+                    "Mic sensitivity",
+                    sens_spans,
+                    app.aura_selected_field == 7,
+                    label_width,
+                    theme,
+                ));
             } else {
-                let speed_spans = choice_widget(&app.aura_data.speed, app.aura_selected_field == 7, theme);
-                lines.push(label_value_row("Animation speed", speed_spans, app.aura_selected_field == 7, label_width, theme));
+                let speed_spans =
+                    choice_widget(&app.aura_data.speed, app.aura_selected_field == 7, theme);
+                lines.push(label_value_row(
+                    "Animation speed",
+                    speed_spans,
+                    app.aura_selected_field == 7,
+                    label_width,
+                    theme,
+                ));
             }
         }
         if is_aura_field_supported(app, 8) {
-            let dir_spans = choice_widget(&app.aura_data.direction, app.aura_selected_field == 8, theme);
-            lines.push(label_value_row("Direction", dir_spans, app.aura_selected_field == 8, label_width, theme));
+            let dir_spans = choice_widget(
+                &app.aura_data.direction,
+                app.aura_selected_field == 8,
+                theme,
+            );
+            lines.push(label_value_row(
+                "Direction",
+                dir_spans,
+                app.aura_selected_field == 8,
+                label_width,
+                theme,
+            ));
         }
 
         // Color controls if supported by active mode
@@ -289,7 +357,13 @@ pub fn render_aura<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
 
             // Row: Preset
             let preset_spans = choice_widget(preset_name, app.aura_selected_field == 2, theme);
-            lines.push(label_value_row("Preset", preset_spans, app.aura_selected_field == 2, label_width, theme));
+            lines.push(label_value_row(
+                "Preset",
+                preset_spans,
+                app.aura_selected_field == 2,
+                label_width,
+                theme,
+            ));
 
             // Custom hex and R / G / B sliders only when Custom color is active
             if is_aura_field_supported(app, 3) {
@@ -305,14 +379,33 @@ pub fn render_aura<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
                     col.to_hex()
                 };
                 let hex_spans = vec![
-                    Span::styled(format!("{hex_str: <9}"), Style::default().fg(theme.fg).add_modifier(Modifier::BOLD)),
+                    Span::styled(
+                        format!("{hex_str: <9}"),
+                        Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
+                    ),
                     Span::styled("  ██  ", Style::default().fg(swatch_color)),
-                    Span::styled("c", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
+                    Span::styled(
+                        "c",
+                        Style::default()
+                            .fg(theme.accent)
+                            .add_modifier(Modifier::BOLD),
+                    ),
                     Span::styled(" picker  ", Style::default().fg(theme.dim)),
-                    Span::styled("#", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
+                    Span::styled(
+                        "#",
+                        Style::default()
+                            .fg(theme.accent)
+                            .add_modifier(Modifier::BOLD),
+                    ),
                     Span::styled(" hex", Style::default().fg(theme.dim)),
                 ];
-                lines.push(label_value_row("Custom hex", hex_spans, false, label_width, theme));
+                lines.push(label_value_row(
+                    "Custom hex",
+                    hex_spans,
+                    false,
+                    label_width,
+                    theme,
+                ));
 
                 // R / G / B sliders tinted with respective colors
                 let r_slider = slider_widget_tinted(
@@ -325,7 +418,13 @@ pub fn render_aura<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
                     Some(Color::Rgb(220, 80, 80)),
                     theme,
                 );
-                lines.push(label_value_row("R", r_slider, app.aura_selected_field == 3, label_width, theme));
+                lines.push(label_value_row(
+                    "R",
+                    r_slider,
+                    app.aura_selected_field == 3,
+                    label_width,
+                    theme,
+                ));
 
                 let g_slider = slider_widget_tinted(
                     col.g as u32,
@@ -337,7 +436,13 @@ pub fn render_aura<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
                     Some(Color::Rgb(80, 200, 80)),
                     theme,
                 );
-                lines.push(label_value_row("G", g_slider, app.aura_selected_field == 4, label_width, theme));
+                lines.push(label_value_row(
+                    "G",
+                    g_slider,
+                    app.aura_selected_field == 4,
+                    label_width,
+                    theme,
+                ));
 
                 let b_slider = slider_widget_tinted(
                     col.b as u32,
@@ -349,7 +454,13 @@ pub fn render_aura<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
                     Some(Color::Rgb(80, 130, 240)),
                     theme,
                 );
-                lines.push(label_value_row("B", b_slider, app.aura_selected_field == 5, label_width, theme));
+                lines.push(label_value_row(
+                    "B",
+                    b_slider,
+                    app.aura_selected_field == 5,
+                    label_width,
+                    theme,
+                ));
             }
         }
 
@@ -359,11 +470,24 @@ pub fn render_aura<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
             let swatch_color2 = Color::Rgb(col2.r, col2.g, col2.b);
             let mut col2_spans = vec![
                 Span::styled("██  ", Style::default().fg(swatch_color2)),
-                Span::styled(col2.to_hex(), Style::default().fg(theme.fg).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    col2.to_hex(),
+                    Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
+                ),
                 Span::raw("   "),
             ];
-            col2_spans.extend(choice_widget(get_active_preset_name(col2), app.aura_selected_field == 6, theme));
-            lines.push(label_value_row("Secondary color", col2_spans, app.aura_selected_field == 6, label_width, theme));
+            col2_spans.extend(choice_widget(
+                get_active_preset_name(col2),
+                app.aura_selected_field == 6,
+                theme,
+            ));
+            lines.push(label_value_row(
+                "Secondary color",
+                col2_spans,
+                app.aura_selected_field == 6,
+                label_width,
+                theme,
+            ));
         }
     }
 
@@ -419,12 +543,24 @@ pub fn render_aura<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
         let is_slash_b_sel = app.aura_selected_field == 14;
 
         let mode_spans = choice_widget(&app.slash_mode, is_slash_mode_sel, theme);
-        lines.push(label_value_row("Slash mode", mode_spans, is_slash_mode_sel, label_width, theme));
+        lines.push(label_value_row(
+            "Slash mode",
+            mode_spans,
+            is_slash_mode_sel,
+            label_width,
+            theme,
+        ));
 
         let b_opts = ["Off", "Low", "Med", "High"];
         let b_idx = app.slash_brightness.clamp(0, 3) as usize;
         let b_spans = segmented_control(&b_opts, b_idx, is_slash_b_sel, theme);
-        lines.push(label_value_row("Slash brightness", b_spans, is_slash_b_sel, label_width, theme));
+        lines.push(label_value_row(
+            "Slash brightness",
+            b_spans,
+            is_slash_b_sel,
+            label_width,
+            theme,
+        ));
     }
 
     f.render_widget(Paragraph::new(lines), area);
@@ -443,7 +579,10 @@ pub fn render_color_picker_modal<B: Backend>(f: &mut Frame, app: &AppState<B>, a
     let modal_area = Rect::new(x, y, modal_w, modal_h);
 
     f.render_widget(Clear, modal_area);
-    let title = format!(" 24-bit RGB / HSV Color Picker (Slot {}) ", app.picker_target_slot);
+    let title = format!(
+        " 24-bit RGB / HSV Color Picker (Slot {}) ",
+        app.picker_target_slot
+    );
     let block = panel_block(&title, true, theme);
     let inner = block.inner(modal_area);
     f.render_widget(block, modal_area);
@@ -456,8 +595,14 @@ pub fn render_color_picker_modal<B: Backend>(f: &mut Frame, app: &AppState<B>, a
 
     // 1. Target Slot & Hex readout & Live swatch
     lines.push(Line::from(vec![
-        Span::styled(format!("  Target: Slot {}   ", app.picker_target_slot), Style::default().fg(theme.dim)),
-        Span::styled(format!("Hex: {cur_hex}   "), Style::default().fg(theme.fg).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            format!("  Target: Slot {}   ", app.picker_target_slot),
+            Style::default().fg(theme.dim),
+        ),
+        Span::styled(
+            format!("Hex: {cur_hex}   "),
+            Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
+        ),
         Span::styled("Swatch: ", Style::default().fg(theme.dim)),
         Span::styled("████████████", swatch_style),
     ]));
@@ -487,7 +632,9 @@ pub fn render_color_picker_modal<B: Backend>(f: &mut Frame, app: &AppState<B>, a
     marker_line.push('▲');
     lines.push(Line::from(Span::styled(
         marker_line,
-        Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
+        Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD),
     )));
 
     // 4. Sliders (HSV and RGB)
@@ -501,12 +648,42 @@ pub fn render_color_picker_modal<B: Backend>(f: &mut Frame, app: &AppState<B>, a
     };
 
     let sliders: [(usize, &str, String, String); 6] = [
-        (0, "Hue (H)        ", make_slider_bar(app.picker_hue, 360.0), format!("{:>3}°", app.picker_hue.round() as u32)),
-        (1, "Saturation (S) ", make_slider_bar(app.picker_sat, 100.0), format!("{:>3}%", app.picker_sat.round() as u32)),
-        (2, "Value / Luma(V)", make_slider_bar(app.picker_val, 100.0), format!("{:>3}%", app.picker_val.round() as u32)),
-        (3, "Red (R)        ", make_slider_bar(cur_col.r as f32, 255.0), format!("{:>3}", cur_col.r)),
-        (4, "Green (G)      ", make_slider_bar(cur_col.g as f32, 255.0), format!("{:>3}", cur_col.g)),
-        (5, "Blue (B)       ", make_slider_bar(cur_col.b as f32, 255.0), format!("{:>3}", cur_col.b)),
+        (
+            0,
+            "Hue (H)        ",
+            make_slider_bar(app.picker_hue, 360.0),
+            format!("{:>3}°", app.picker_hue.round() as u32),
+        ),
+        (
+            1,
+            "Saturation (S) ",
+            make_slider_bar(app.picker_sat, 100.0),
+            format!("{:>3}%", app.picker_sat.round() as u32),
+        ),
+        (
+            2,
+            "Value / Luma(V)",
+            make_slider_bar(app.picker_val, 100.0),
+            format!("{:>3}%", app.picker_val.round() as u32),
+        ),
+        (
+            3,
+            "Red (R)        ",
+            make_slider_bar(cur_col.r as f32, 255.0),
+            format!("{:>3}", cur_col.r),
+        ),
+        (
+            4,
+            "Green (G)      ",
+            make_slider_bar(cur_col.g as f32, 255.0),
+            format!("{:>3}", cur_col.g),
+        ),
+        (
+            5,
+            "Blue (B)       ",
+            make_slider_bar(cur_col.b as f32, 255.0),
+            format!("{:>3}", cur_col.b),
+        ),
     ];
 
     for (s_idx, label, bar, val_str) in sliders {
@@ -523,7 +700,14 @@ pub fn render_color_picker_modal<B: Backend>(f: &mut Frame, app: &AppState<B>, a
             }
         };
         lines.push(Line::from(vec![
-            Span::styled(format!("{prefix}{label} "), if is_sel { Style::default().fg(theme.fg).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.dim) }),
+            Span::styled(
+                format!("{prefix}{label} "),
+                if is_sel {
+                    Style::default().fg(theme.fg).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(theme.dim)
+                },
+            ),
             Span::styled(bar, Style::default().fg(col_tint)),
             Span::styled(format!("  {val_str}"), Style::default().fg(theme.fg)),
         ]));
@@ -532,7 +716,10 @@ pub fn render_color_picker_modal<B: Backend>(f: &mut Frame, app: &AppState<B>, a
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
         Span::styled("  j/k slider  h/l adjust  ", Style::default().fg(theme.dim)),
-        Span::styled("Enter apply  ", Style::default().fg(theme.ok).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "Enter apply  ",
+            Style::default().fg(theme.ok).add_modifier(Modifier::BOLD),
+        ),
         Span::styled("Esc cancel", Style::default().fg(theme.dim)),
     ]));
 

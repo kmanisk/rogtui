@@ -10,12 +10,26 @@ async fn test_mock_backend_platform_cycle() {
 
     assert_eq!(app.platform_profile, PlatformProfile::Balanced);
 
-    app.backend.next_platform_profile().await.expect("next profile");
-    let p = app.backend.get_platform_profile().await.expect("get profile");
+    app.backend
+        .next_platform_profile()
+        .await
+        .expect("next profile");
+    let p = app
+        .backend
+        .get_platform_profile()
+        .await
+        .expect("get profile");
     assert_eq!(p, PlatformProfile::Performance);
 
-    app.backend.next_platform_profile().await.expect("next profile");
-    let p = app.backend.get_platform_profile().await.expect("get profile");
+    app.backend
+        .next_platform_profile()
+        .await
+        .expect("next profile");
+    let p = app
+        .backend
+        .get_platform_profile()
+        .await
+        .expect("get profile");
     assert_eq!(p, PlatformProfile::Quiet);
 }
 
@@ -25,11 +39,17 @@ async fn test_mock_backend_charge_limit() {
     let app = AppState::new(backend).await.expect("app init");
 
     assert_eq!(app.charge_limit, 60);
-    app.backend.set_charge_limit(80).await.expect("set charge limit");
+    app.backend
+        .set_charge_limit(80)
+        .await
+        .expect("set charge limit");
     assert_eq!(app.backend.get_charge_limit().await.expect("get limit"), 80);
 
     app.backend.one_shot_full_charge().await.expect("one shot");
-    assert_eq!(app.backend.get_charge_limit().await.expect("get limit"), 100);
+    assert_eq!(
+        app.backend.get_charge_limit().await.expect("get limit"),
+        100
+    );
 }
 
 #[tokio::test]
@@ -44,8 +64,14 @@ async fn test_mock_backend_fan_curve_safety() {
         [10, 15, 20, 22, 24, 25, 50, 100],
         true,
     );
-    let res = app.backend.set_fan_curve(PlatformProfile::Balanced, &unsafe_curve).await;
-    assert!(res.is_err(), "Unsafe fan curve must be rejected by safety policy");
+    let res = app
+        .backend
+        .set_fan_curve(PlatformProfile::Balanced, &unsafe_curve)
+        .await;
+    assert!(
+        res.is_err(),
+        "Unsafe fan curve must be rejected by safety policy"
+    );
 
     // Valid curve
     let safe_curve = FanCurve::new(
@@ -54,7 +80,10 @@ async fn test_mock_backend_fan_curve_safety() {
         [10, 15, 20, 25, 30, 35, 60, 100],
         true,
     );
-    let res = app.backend.set_fan_curve(PlatformProfile::Balanced, &safe_curve).await;
+    let res = app
+        .backend
+        .set_fan_curve(PlatformProfile::Balanced, &safe_curve)
+        .await;
     assert!(res.is_ok(), "Valid fan curve must be accepted");
 }
 
@@ -63,9 +92,19 @@ async fn test_mock_backend_gpu_switch() {
     let backend = MockBackend::new();
     let app = AppState::new(backend).await.expect("app init");
 
-    let action = app.backend.set_gpu_mode(GpuMode::Integrated).await.expect("set gpu");
+    let action = app
+        .backend
+        .set_gpu_mode(GpuMode::Integrated)
+        .await
+        .expect("set gpu");
     assert_eq!(action, rogtui::backend::types::PendingUserAction::Reboot);
-    assert_eq!(app.backend.get_gpu_pending_mode().await.expect("pending mode"), GpuMode::Integrated);
+    assert_eq!(
+        app.backend
+            .get_gpu_pending_mode()
+            .await
+            .expect("pending mode"),
+        GpuMode::Integrated
+    );
 }
 
 #[tokio::test]
@@ -125,7 +164,10 @@ async fn test_fan_curve_editing_clamping_and_safety() {
 
     // Safety floor at >= 80 C (idx 5 temp is 80)
     let res = curve.edit_speed(5, -50, false);
-    assert!(res.is_err(), "Safety floor must refuse < 30% without override");
+    assert!(
+        res.is_err(),
+        "Safety floor must refuse < 30% without override"
+    );
     assert_eq!(curve.points[5].pwm_percent, 30);
 
     // Safety floor with override
@@ -176,27 +218,59 @@ async fn test_aura_brightness_guardrail() {
 
     // When brightness is 0 (Off), pressing 'j' (Down) must skip mode/color fields (1..=8)
     // and jump directly to field 9 (Boot hardware power state).
-    rogtui::handler::handle_key_event(&mut app, crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('j'))).await;
-    assert_eq!(app.aura_selected_field, 9, "Mode controls must be skipped when brightness is 0");
+    rogtui::handler::handle_key_event(
+        &mut app,
+        crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('j')),
+    )
+    .await;
+    assert_eq!(
+        app.aura_selected_field, 9,
+        "Mode controls must be skipped when brightness is 0"
+    );
 
     // Pressing 'k' (Up) from Boot moves back to field 0 (Brightness)
-    rogtui::handler::handle_key_event(&mut app, crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('k'))).await;
-    assert_eq!(app.aura_selected_field, 0, "Up from Boot must move back to Brightness");
+    rogtui::handler::handle_key_event(
+        &mut app,
+        crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('k')),
+    )
+    .await;
+    assert_eq!(
+        app.aura_selected_field, 0,
+        "Up from Boot must move back to Brightness"
+    );
 
     // Mode cannot be changed while brightness is 0
     let initial_mode = app.aura_mode;
     app.aura_selected_field = 1; // Even if forced to 1
-    rogtui::handler::handle_key_event(&mut app, crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('l'))).await;
-    assert_eq!(app.aura_mode, initial_mode, "Effect mode must not change when brightness is 0");
+    rogtui::handler::handle_key_event(
+        &mut app,
+        crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('l')),
+    )
+    .await;
+    assert_eq!(
+        app.aura_mode, initial_mode,
+        "Effect mode must not change when brightness is 0"
+    );
 
     // Now turn brightness up to 1 (Low) on field 0
     app.aura_selected_field = 0;
-    rogtui::handler::handle_key_event(&mut app, crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('l'))).await;
+    rogtui::handler::handle_key_event(
+        &mut app,
+        crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('l')),
+    )
+    .await;
     assert_eq!(app.aura_brightness, 1, "Brightness should be Low (1)");
 
     // With brightness > 0, pressing 'j' (Down) now properly accesses field 1 (Mode)
-    rogtui::handler::handle_key_event(&mut app, crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('j'))).await;
-    assert_eq!(app.aura_selected_field, 1, "Mode must be accessible when brightness > 0");
+    rogtui::handler::handle_key_event(
+        &mut app,
+        crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('j')),
+    )
+    .await;
+    assert_eq!(
+        app.aura_selected_field, 1,
+        "Mode must be accessible when brightness > 0"
+    );
 }
 
 #[tokio::test]
@@ -207,10 +281,19 @@ async fn test_fan_curve_repair() {
         [10, 20, 77, 50, 60, 70, 85, 100], // pt2 is 77, pt3 is 50 -> non-monotonic
         true,
     );
-    assert!(curve.check_monotonicity().is_err(), "Must detect non-monotonic curve");
+    assert!(
+        curve.check_monotonicity().is_err(),
+        "Must detect non-monotonic curve"
+    );
     let repaired = curve.repair();
-    assert!(repaired, "repair() should return true when curve was modified");
-    assert!(curve.check_monotonicity().is_ok(), "Repaired curve must be monotonic");
+    assert!(
+        repaired,
+        "repair() should return true when curve was modified"
+    );
+    assert!(
+        curve.check_monotonicity().is_ok(),
+        "Repaired curve must be monotonic"
+    );
     assert!(curve.points[3].pwm_percent >= curve.points[2].pwm_percent);
 }
 
@@ -233,7 +316,9 @@ async fn test_render_all_tabs_80x24_and_120x40() {
 
         for tab in tabs {
             app.current_tab = tab;
-            terminal.draw(|f| rogtui::ui::render_ui(f, &app)).expect("draw succeeded");
+            terminal
+                .draw(|f| rogtui::ui::render_ui(f, &app))
+                .expect("draw succeeded");
         }
     }
 }
@@ -276,7 +361,10 @@ async fn test_color_picker_modal_flow() {
 
     // Press 'c' to open color picker modal
     rogtui::handler::handle_key_event(&mut app, KeyEvent::from(KeyCode::Char('c'))).await;
-    assert!(app.show_color_picker_modal, "Color picker modal must open on 'c'");
+    assert!(
+        app.show_color_picker_modal,
+        "Color picker modal must open on 'c'"
+    );
     assert_eq!(app.picker_target_slot, 1);
 
     // Adjust Hue with 'l'
@@ -287,7 +375,10 @@ async fn test_color_picker_modal_flow() {
     // Cancel with Esc -> must revert color and close modal
     rogtui::handler::handle_key_event(&mut app, KeyEvent::from(KeyCode::Esc)).await;
     assert!(!app.show_color_picker_modal, "Modal must close on Esc");
-    assert_eq!(app.aura_data.color1, orig_color, "Color must revert to original on cancel");
+    assert_eq!(
+        app.aura_data.color1, orig_color,
+        "Color must revert to original on cancel"
+    );
 
     // Open again with Enter on field 2
     rogtui::handler::handle_key_event(&mut app, KeyEvent::from(KeyCode::Enter)).await;
@@ -306,7 +397,10 @@ async fn test_color_picker_modal_flow() {
     // Confirm with Enter -> applies color
     rogtui::handler::handle_key_event(&mut app, KeyEvent::from(KeyCode::Enter)).await;
     assert!(!app.show_color_picker_modal, "Modal must close on Enter");
-    assert_eq!(app.aura_data.color1, new_color, "Selected color must be applied");
+    assert_eq!(
+        app.aura_data.color1, new_color,
+        "Selected color must be applied"
+    );
 }
 
 #[tokio::test]
@@ -321,13 +415,17 @@ async fn test_modal_rendering_stability() {
         // Advanced power modal
         app.current_tab = ActiveTab::Dashboard;
         app.show_advanced_power_modal = true;
-        terminal.draw(|f| rogtui::ui::render_ui(f, &app)).expect("draw succeeded");
+        terminal
+            .draw(|f| rogtui::ui::render_ui(f, &app))
+            .expect("draw succeeded");
         app.show_advanced_power_modal = false;
 
         // Color picker modal
         app.current_tab = ActiveTab::Aura;
         app.open_color_picker(1);
-        terminal.draw(|f| rogtui::ui::render_ui(f, &app)).expect("draw succeeded");
+        terminal
+            .draw(|f| rogtui::ui::render_ui(f, &app))
+            .expect("draw succeeded");
         app.show_color_picker_modal = false;
     }
 }
@@ -409,38 +507,67 @@ async fn test_software_effects_and_color_logic() {
     let str_col1 = app.last_effect_color.expect("strobe color 1");
     app.apply_software_effect().await;
     let str_col2 = app.last_effect_color.expect("strobe color 2");
-    assert_ne!(str_col1, str_col2, "Strobe must alternate between color and black");
-    assert_eq!(app.aura_data.color1, RgbColor::new(0, 255, 255), "Base primary color must NOT be overwritten by effect");
+    assert_ne!(
+        str_col1, str_col2,
+        "Strobe must alternate between color and black"
+    );
+    assert_eq!(
+        app.aura_data.color1,
+        RgbColor::new(0, 255, 255),
+        "Base primary color must NOT be overwritten by effect"
+    );
 
     // 9. Audio and Visual Effects (VoicePulse, AudioPulse, AudioWave, AmbientLight)
     app.active_software_effect = SoftwareEffect::VoicePulse;
     app.aura_data.color1 = RgbColor::new(200, 100, 50);
     app.apply_software_effect().await;
-    assert!(app.last_effect_color.is_some(), "Voice pulse should produce a color");
-    assert_eq!(app.aura_data.color1, RgbColor::new(200, 100, 50), "Voice pulse must preserve base color1");
+    assert!(
+        app.last_effect_color.is_some(),
+        "Voice pulse should produce a color"
+    );
+    assert_eq!(
+        app.aura_data.color1,
+        RgbColor::new(200, 100, 50),
+        "Voice pulse must preserve base color1"
+    );
 
     app.active_software_effect = SoftwareEffect::AudioPulse;
     app.apply_software_effect().await;
-    assert!(app.last_effect_color.is_some(), "Audio pulse should produce a color");
+    assert!(
+        app.last_effect_color.is_some(),
+        "Audio pulse should produce a color"
+    );
 
     app.active_software_effect = SoftwareEffect::AudioWave;
     app.apply_software_effect().await;
-    assert!(app.last_effect_color.is_some(), "Audio wave should produce a color");
+    assert!(
+        app.last_effect_color.is_some(),
+        "Audio wave should produce a color"
+    );
 
     app.active_software_effect = SoftwareEffect::AmbientLight;
     app.apply_software_effect().await;
-    assert!(app.last_effect_color.is_some(), "Ambient light should produce a color");
+    assert!(
+        app.last_effect_color.is_some(),
+        "Ambient light should produce a color"
+    );
 
     // 10. System theme detection
     let (theme_name, theme_col) = rogtui::ui::theme::Theme::get_system_theme_color();
     assert!(!theme_name.is_empty(), "Theme name should not be empty");
-    assert!(theme_col.r > 0 || theme_col.g > 0 || theme_col.b > 0, "Theme color should be non-black");
+    assert!(
+        theme_col.r > 0 || theme_col.g > 0 || theme_col.b > 0,
+        "Theme color should be non-black"
+    );
 
     // 11. Brightness 0 guardrail -> silences all effects
     app.aura_brightness = 0;
     app.last_effect_color = None;
     app.apply_software_effect().await;
-    assert!(app.last_effect_color.is_none(), "When brightness is 0, software effects must be silenced");
+    assert!(
+        app.last_effect_color.is_none(),
+        "When brightness is 0, software effects must be silenced"
+    );
 }
 
 #[tokio::test]
@@ -448,7 +575,8 @@ async fn test_metrics_logging_lifecycle() {
     let backend = MockBackend::new();
     let mut app = AppState::new(backend).await.expect("app init");
 
-    let temp_log = std::env::temp_dir().join(format!("rogtui_test_metrics_{}.csv", std::process::id()));
+    let temp_log =
+        std::env::temp_dir().join(format!("rogtui_test_metrics_{}.csv", std::process::id()));
     app.metrics_log_path = temp_log.clone();
 
     assert!(!app.is_logging_metrics);
@@ -480,7 +608,10 @@ async fn test_hardware_sensitive_confirmations() {
     // 1. Aura 'w' requires confirmation modal
     app.current_tab = ActiveTab::Aura;
     rogtui::handler::handle_key_event(&mut app, KeyEvent::from(KeyCode::Char('w'))).await;
-    assert!(app.confirm_modal.is_some(), "Saving Aura to hardware must show confirmation modal");
+    assert!(
+        app.confirm_modal.is_some(),
+        "Saving Aura to hardware must show confirmation modal"
+    );
 
     // Cancel modal
     rogtui::handler::handle_key_event(&mut app, KeyEvent::from(KeyCode::Char('n'))).await;
@@ -489,11 +620,17 @@ async fn test_hardware_sensitive_confirmations() {
     // 2. Fan Curves 'w' requires confirmation modal
     app.current_tab = ActiveTab::FanCurves;
     rogtui::handler::handle_key_event(&mut app, KeyEvent::from(KeyCode::Char('w'))).await;
-    assert!(app.confirm_modal.is_some(), "Applying fan curve to EC must show confirmation modal");
+    assert!(
+        app.confirm_modal.is_some(),
+        "Applying fan curve to EC must show confirmation modal"
+    );
 
     // Confirm modal
     rogtui::handler::handle_key_event(&mut app, KeyEvent::from(KeyCode::Char('y'))).await;
-    assert!(app.confirm_modal.is_none(), "Modal must dismiss after confirming with 'y'");
+    assert!(
+        app.confirm_modal.is_none(),
+        "Modal must dismiss after confirming with 'y'"
+    );
 }
 
 #[tokio::test]
@@ -542,9 +679,15 @@ async fn test_unified_aura_mode_and_preset_cycling() {
     app.aura_selected_field = 2;
     let initial_color = app.aura_data.color1;
     rogtui::handler::handle_key_event(&mut app, KeyEvent::from(KeyCode::Char('l'))).await;
-    assert_ne!(app.aura_data.color1, initial_color, "Preset cycling must change color1 on Static mode");
+    assert_ne!(
+        app.aura_data.color1, initial_color,
+        "Preset cycling must change color1 on Static mode"
+    );
     let preset_name = rogtui::ui::aura::get_active_preset_name(app.aura_data.color1);
-    assert_ne!(preset_name, "Custom", "Preset color should match a known preset name");
+    assert_ne!(
+        preset_name, "Custom",
+        "Preset color should match a known preset name"
+    );
 
     // Verify algorithmic modes (Rainbow Wave, Fire Flicker, Clouds, Theme Sync, Audio Wave, Ambient Audio Sync)
     // completely disable and hide custom colors (fields 2..=5)
@@ -578,7 +721,10 @@ async fn test_unified_aura_mode_and_preset_cycling() {
 
     // Verify color picker shortcut 'c' is blocked on algorithmic modes
     rogtui::handler::handle_key_event(&mut app, KeyEvent::from(KeyCode::Char('c'))).await;
-    assert!(!app.show_color_picker_modal, "Color picker modal must remain closed on algorithmic mode");
+    assert!(
+        !app.show_color_picker_modal,
+        "Color picker modal must remain closed on algorithmic mode"
+    );
 
     // Switch back to Static mode
     app.active_software_effect = SoftwareEffect::None;
@@ -590,21 +736,36 @@ async fn test_unified_aura_mode_and_preset_cycling() {
     app.aura_selected_field = 9; // Boot
     let orig_boot = app.aura_power.boot;
     rogtui::handler::handle_key_event(&mut app, KeyEvent::from(KeyCode::Char('l'))).await;
-    assert_ne!(app.aura_power.boot, orig_boot, "l on field 9 should toggle boot state");
+    assert_ne!(
+        app.aura_power.boot, orig_boot,
+        "l on field 9 should toggle boot state"
+    );
 
     // Down (j) moves down to Awake (10)
     rogtui::handler::handle_key_event(&mut app, KeyEvent::from(KeyCode::Char('j'))).await;
-    assert_eq!(app.aura_selected_field, 10, "Down (j) from 9 should navigate to 10");
+    assert_eq!(
+        app.aura_selected_field, 10,
+        "Down (j) from 9 should navigate to 10"
+    );
 
     let orig_awake = app.aura_power.awake;
     rogtui::handler::handle_key_event(&mut app, KeyEvent::from(KeyCode::Char('h'))).await;
-    assert_ne!(app.aura_power.awake, orig_awake, "h on field 10 should toggle awake state");
+    assert_ne!(
+        app.aura_power.awake, orig_awake,
+        "h on field 10 should toggle awake state"
+    );
 
     // Down (j) moves down to Sleep (11) and Shutdown (12)
     rogtui::handler::handle_key_event(&mut app, KeyEvent::from(KeyCode::Char('j'))).await;
-    assert_eq!(app.aura_selected_field, 11, "Down (j) from 10 should navigate to 11");
+    assert_eq!(
+        app.aura_selected_field, 11,
+        "Down (j) from 10 should navigate to 11"
+    );
     rogtui::handler::handle_key_event(&mut app, KeyEvent::from(KeyCode::Char('j'))).await;
-    assert_eq!(app.aura_selected_field, 12, "Down (j) from 11 should navigate to 12");
+    assert_eq!(
+        app.aura_selected_field, 12,
+        "Down (j) from 11 should navigate to 12"
+    );
 }
 
 #[test]
@@ -615,9 +776,18 @@ fn test_btop_gauge_rendering() {
     let line = rogtui::ui::widgets::render_gauge("CPU Usage", "45%", 45, 20, Color::Cyan, &theme);
     let rendered_text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
 
-    assert!(rendered_text.contains("CPU Usage"), "Gauge must contain label");
-    assert!(rendered_text.contains("45%"), "Gauge must contain value string");
-    assert!(rendered_text.contains('■'), "Btop gauge must use segmented black square glyphs");
+    assert!(
+        rendered_text.contains("CPU Usage"),
+        "Gauge must contain label"
+    );
+    assert!(
+        rendered_text.contains("45%"),
+        "Gauge must contain value string"
+    );
+    assert!(
+        rendered_text.contains('■'),
+        "Btop gauge must use segmented black square glyphs"
+    );
 }
 
 #[tokio::test]
@@ -627,13 +797,22 @@ async fn test_clouds_and_dynamic_theme_sync() {
 
     // 1. Clouds effect color computation
     let c1 = app.compute_clouds_color();
-    assert!(c1.b > 200, "Clouds effect should have high blue component for cyan/sky tones");
+    assert!(
+        c1.b > 200,
+        "Clouds effect should have high blue component for cyan/sky tones"
+    );
     let c2 = app.compute_clouds_color();
-    assert!(c2.g > 150, "Clouds effect should have high green/cyan component");
+    assert!(
+        c2.g > 150,
+        "Clouds effect should have high green/cyan component"
+    );
 
     // 2. Dynamic Theme sync
     let (theme_name, theme_col) = rogtui::ui::theme::Theme::read_system_theme();
-    assert!(!theme_name.is_empty(), "Theme name should be read from system or default");
+    assert!(
+        !theme_name.is_empty(),
+        "Theme name should be read from system or default"
+    );
     assert!(theme_col.r > 0 || theme_col.g > 0 || theme_col.b > 0);
 
     let sync_col = app.compute_theme_sync_color();
@@ -656,11 +835,19 @@ async fn test_shift_jk_tab_switching() {
         crossterm::event::KeyModifiers::SHIFT,
     );
     rogtui::handler::handle_key_event(&mut app, shift_j).await;
-    assert_eq!(app.current_tab, ActiveTab::Power, "Shift+J must move to Power tab");
+    assert_eq!(
+        app.current_tab,
+        ActiveTab::Power,
+        "Shift+J must move to Power tab"
+    );
 
     // Shift + j (J) again -> FanCurves
     rogtui::handler::handle_key_event(&mut app, shift_j).await;
-    assert_eq!(app.current_tab, ActiveTab::FanCurves, "Shift+J must move to FanCurves tab");
+    assert_eq!(
+        app.current_tab,
+        ActiveTab::FanCurves,
+        "Shift+J must move to FanCurves tab"
+    );
 
     // Shift + k (K) should move back to Power
     let shift_k = crossterm::event::KeyEvent::new(
@@ -668,11 +855,19 @@ async fn test_shift_jk_tab_switching() {
         crossterm::event::KeyModifiers::SHIFT,
     );
     rogtui::handler::handle_key_event(&mut app, shift_k).await;
-    assert_eq!(app.current_tab, ActiveTab::Power, "Shift+K must move back to Power tab");
+    assert_eq!(
+        app.current_tab,
+        ActiveTab::Power,
+        "Shift+K must move back to Power tab"
+    );
 
     // Shift + k (K) should move back to Dashboard
     rogtui::handler::handle_key_event(&mut app, shift_k).await;
-    assert_eq!(app.current_tab, ActiveTab::Dashboard, "Shift+K must move back to Dashboard tab");
+    assert_eq!(
+        app.current_tab,
+        ActiveTab::Dashboard,
+        "Shift+K must move back to Dashboard tab"
+    );
 }
 
 #[tokio::test]
@@ -684,16 +879,34 @@ async fn test_fan_curve_jk_point_navigation_and_hl_adjustment() {
     app.fan_selected_col = 0; // Speed
 
     // j moves down to Point 2 (idx 1)
-    rogtui::handler::handle_key_event(&mut app, crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('j'))).await;
-    assert_eq!(app.active_point_idx, 1, "j must navigate vertically down to next point");
+    rogtui::handler::handle_key_event(
+        &mut app,
+        crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('j')),
+    )
+    .await;
+    assert_eq!(
+        app.active_point_idx, 1,
+        "j must navigate vertically down to next point"
+    );
 
     // k moves up to Point 1 (idx 0)
-    rogtui::handler::handle_key_event(&mut app, crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('k'))).await;
-    assert_eq!(app.active_point_idx, 0, "k must navigate vertically up to previous point");
+    rogtui::handler::handle_key_event(
+        &mut app,
+        crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('k')),
+    )
+    .await;
+    assert_eq!(
+        app.active_point_idx, 0,
+        "k must navigate vertically up to previous point"
+    );
 
     // l adjusts speed up (+1%)
     let orig_speed = app.fan_curves[app.active_fan_idx].points[0].pwm_percent;
-    rogtui::handler::handle_key_event(&mut app, crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('l'))).await;
+    rogtui::handler::handle_key_event(
+        &mut app,
+        crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('l')),
+    )
+    .await;
     assert_eq!(
         app.fan_curves[app.active_fan_idx].points[0].pwm_percent,
         (orig_speed + 1).min(100),
@@ -701,12 +914,26 @@ async fn test_fan_curve_jk_point_navigation_and_hl_adjustment() {
     );
 
     // Space toggles column to Temperature (1)
-    rogtui::handler::handle_key_event(&mut app, crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char(' '))).await;
-    assert_eq!(app.fan_selected_col, 1, "Space must toggle fan edit column to Temperature");
+    rogtui::handler::handle_key_event(
+        &mut app,
+        crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char(' ')),
+    )
+    .await;
+    assert_eq!(
+        app.fan_selected_col, 1,
+        "Space must toggle fan edit column to Temperature"
+    );
 
     // Space toggles column back to Speed (0)
-    rogtui::handler::handle_key_event(&mut app, crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char(' '))).await;
-    assert_eq!(app.fan_selected_col, 0, "Space must toggle fan edit column back to Speed");
+    rogtui::handler::handle_key_event(
+        &mut app,
+        crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char(' ')),
+    )
+    .await;
+    assert_eq!(
+        app.fan_selected_col, 0,
+        "Space must toggle fan edit column back to Speed"
+    );
 }
 
 #[test]
@@ -716,7 +943,10 @@ fn test_charge_limit_slider_thumb_and_level_display() {
     let rendered: String = spans.iter().map(|s| s.content.as_ref()).collect();
 
     assert!(rendered.contains('◆'), "Slider must render thumb marker");
-    assert!(rendered.contains("60% (max lifespan)"), "Slider must show lifespan description");
+    assert!(
+        rendered.contains("60% (max lifespan)"),
+        "Slider must show lifespan description"
+    );
 }
 
 #[tokio::test]
@@ -726,8 +956,15 @@ async fn test_dashboard_footer_p_key_persistence() {
     app.current_tab = ActiveTab::Dashboard;
 
     // Press 'p' to switch profile -> status message is set
-    rogtui::handler::handle_key_event(&mut app, crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('p'))).await;
-    assert!(app.status_message.is_some(), "Status message should be active after profile change");
+    rogtui::handler::handle_key_event(
+        &mut app,
+        crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('p')),
+    )
+    .await;
+    assert!(
+        app.status_message.is_some(),
+        "Status message should be active after profile change"
+    );
 
     // Render footer and verify 'p' and 'profile' are present in the output
     use ratatui::backend::TestBackend;
@@ -742,9 +979,18 @@ async fn test_dashboard_footer_p_key_persistence() {
         footer_text.push_str(buffer[(x, 23)].symbol());
     }
 
-    assert!(footer_text.contains('p'), "Footer must contain 'p' key shortcut");
-    assert!(footer_text.contains("profile"), "Footer must contain 'profile' label");
-    assert!(footer_text.contains("[ok]"), "Footer must contain [ok] status indicator");
+    assert!(
+        footer_text.contains('p'),
+        "Footer must contain 'p' key shortcut"
+    );
+    assert!(
+        footer_text.contains("profile"),
+        "Footer must contain 'profile' label"
+    );
+    assert!(
+        footer_text.contains("[ok]"),
+        "Footer must contain [ok] status indicator"
+    );
 }
 
 #[tokio::test]
@@ -766,10 +1012,18 @@ async fn test_voice_pulse_sensitivity_and_live_meter() {
 
     // Select field 7 and adjust with 'l' (+5) and 'h' (-5)
     app.aura_selected_field = 7;
-    rogtui::handler::handle_key_event(&mut app, crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('l'))).await;
+    rogtui::handler::handle_key_event(
+        &mut app,
+        crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('l')),
+    )
+    .await;
     assert_eq!(app.voice_sensitivity, 80);
 
-    rogtui::handler::handle_key_event(&mut app, crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('h'))).await;
+    rogtui::handler::handle_key_event(
+        &mut app,
+        crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('h')),
+    )
+    .await;
     assert_eq!(app.voice_sensitivity, 75);
 
     // Render Aura tab in test terminal and check for "Mic sensitivity"
@@ -791,7 +1045,10 @@ async fn test_voice_pulse_sensitivity_and_live_meter() {
             break;
         }
     }
-    assert!(found_mic_sens, "Aura UI must render Mic sensitivity slider with live meter for Voice Pulse");
+    assert!(
+        found_mic_sens,
+        "Aura UI must render Mic sensitivity slider with live meter for Voice Pulse"
+    );
 }
 
 #[tokio::test]
@@ -803,12 +1060,17 @@ async fn test_spectrum_cycle_preset_and_audio_cava_dynamics() {
 
     // Verify Spectrum Cycle is in presets list
     let presets = rogtui::ui::aura::get_color_presets();
-    let has_spectrum = presets.iter().any(|(name, col)| *name == "Spectrum Cycle" && *col == rogtui::backend::types::RgbColor::new(1, 1, 1));
+    let has_spectrum = presets.iter().any(|(name, col)| {
+        *name == "Spectrum Cycle" && *col == rogtui::backend::types::RgbColor::new(1, 1, 1)
+    });
     assert!(has_spectrum, "Presets must include Spectrum Cycle");
 
     // Set color to Spectrum Cycle
     app.aura_data.color1 = rogtui::backend::types::RgbColor::new(1, 1, 1);
-    assert_eq!(rogtui::ui::aura::get_active_preset_name(app.aura_data.color1), "Spectrum Cycle");
+    assert_eq!(
+        rogtui::ui::aura::get_active_preset_name(app.aura_data.color1),
+        "Spectrum Cycle"
+    );
 
     // Activate Audio Pulse mode
     app.active_software_effect = rogtui::backend::types::SoftwareEffect::AudioPulse;
@@ -816,7 +1078,10 @@ async fn test_spectrum_cycle_preset_and_audio_cava_dynamics() {
     // Compute color multiple times with simulated audio level to verify dynamic hue progression
     let initial_hue = app.spectrum_pulse_hue;
     let _ = app.compute_audio_pulse_color();
-    assert!(app.spectrum_pulse_hue > initial_hue, "Spectrum pulse hue should advance on audio frames");
+    assert!(
+        app.spectrum_pulse_hue > initial_hue,
+        "Spectrum pulse hue should advance on audio frames"
+    );
 }
 
 #[tokio::test]
@@ -847,7 +1112,10 @@ async fn test_inline_effect_details_rendering() {
         if row_text.contains("Mode") && row_text.contains("Color Cycle") {
             mode_row = Some(y);
             // Verify description is inline on Mode row
-            assert!(row_text.contains("crossfade"), "Effect description should be inline on Mode row");
+            assert!(
+                row_text.contains("crossfade"),
+                "Effect description should be inline on Mode row"
+            );
         }
         if row_text.contains("Animation speed") {
             speed_row = Some(y);
@@ -857,7 +1125,10 @@ async fn test_inline_effect_details_rendering() {
         }
     }
 
-    assert!(!has_separate_effect_details_row, "There must NOT be a separate 'Effect details' row interrupting speed controls");
+    assert!(
+        !has_separate_effect_details_row,
+        "There must NOT be a separate 'Effect details' row interrupting speed controls"
+    );
     if let (Some(m), Some(s)) = (mode_row, speed_row) {
         assert_eq!(s, m + 1, "Animation speed must immediately follow Mode row without intervening blank lines or rows");
     }
@@ -872,7 +1143,9 @@ async fn test_power_tab_compact_layout_no_spacers() {
     use ratatui::Terminal;
     let test_backend = TestBackend::new(100, 30);
     let mut terminal = Terminal::new(test_backend).unwrap();
-    terminal.draw(|f| rogtui::ui::power::render_power(f, &app, f.area())).unwrap();
+    terminal
+        .draw(|f| rogtui::ui::power::render_power(f, &app, f.area()))
+        .unwrap();
     let buffer = terminal.backend().buffer();
 
     // Check line 0: should start directly with Profile section rule, not blank lines
@@ -880,7 +1153,10 @@ async fn test_power_tab_compact_layout_no_spacers() {
     for x in 0..100 {
         line0.push_str(buffer[(x, 0)].symbol());
     }
-    assert!(line0.contains("Profile"), "Power tab line 0 must start immediately with Profile rule, with zero top gap");
+    assert!(
+        line0.contains("Profile"),
+        "Power tab line 0 must start immediately with Profile rule, with zero top gap"
+    );
 }
 
 #[tokio::test]
@@ -898,8 +1174,15 @@ async fn test_modal_enter_key_confirms() {
     // Press Enter to confirm
     rogtui::handler::handle_key_event(&mut app, KeyEvent::from(KeyCode::Enter)).await;
 
-    assert!(app.confirm_modal.is_none(), "Enter key must confirm and close modal");
-    assert_eq!(app.gpu_pending_mode, rogtui::backend::types::GpuMode::Hybrid, "Enter must execute the confirmed action");
+    assert!(
+        app.confirm_modal.is_none(),
+        "Enter key must confirm and close modal"
+    );
+    assert_eq!(
+        app.gpu_pending_mode,
+        rogtui::backend::types::GpuMode::Hybrid,
+        "Enter must execute the confirmed action"
+    );
 }
 
 #[tokio::test]
@@ -913,7 +1196,9 @@ async fn test_dashboard_alignment_and_wattage_matching() {
     use ratatui::Terminal;
     let test_backend = TestBackend::new(100, 30);
     let mut terminal = Terminal::new(test_backend).unwrap();
-    terminal.draw(|f| rogtui::ui::dashboard::render_dashboard(f, &app, f.area())).unwrap();
+    terminal
+        .draw(|f| rogtui::ui::dashboard::render_dashboard(f, &app, f.area()))
+        .unwrap();
     let buffer = terminal.backend().buffer();
 
     let mut cpu_subrow = String::new();
@@ -935,20 +1220,32 @@ async fn test_dashboard_alignment_and_wattage_matching() {
     }
 
     // Verify sub-rows start at column 2 (2 spaces), matching 'CPU', 'GPU', 'Battery' alignment
-    assert!(cpu_subrow.starts_with("  Intel Core"), "CPU sub-row must align to left at column 2");
-    assert!(gpu_subrow.starts_with("  RTX 5050"), "GPU sub-row must align to left at column 2");
-    assert!(bat_subrow.starts_with("  Limit"), "Battery sub-row must align to left at column 2");
+    assert!(
+        cpu_subrow.starts_with("  Intel Core"),
+        "CPU sub-row must align to left at column 2"
+    );
+    assert!(
+        gpu_subrow.starts_with("  RTX 5050"),
+        "GPU sub-row must align to left at column 2"
+    );
+    assert!(
+        bat_subrow.starts_with("  Limit"),
+        "Battery sub-row must align to left at column 2"
+    );
 
     // Verify wattage separators line up at the exact same column
     let cpu_dot = cpu_subrow.find('·').unwrap_or(0);
     let gpu_dot = gpu_subrow.find('·').unwrap_or(0);
-    assert_eq!(cpu_dot, gpu_dot, "CPU and GPU live wattage '·' must vertically align at the exact same column");
+    assert_eq!(
+        cpu_dot, gpu_dot,
+        "CPU and GPU live wattage '·' must vertically align at the exact same column"
+    );
 }
 
 #[test]
 fn test_daemon_state_roundtrip() {
-    use rogtui::daemon::RgbDaemonState;
     use rogtui::backend::types::{RgbColor, SoftwareEffect};
+    use rogtui::daemon::RgbDaemonState;
 
     let state = RgbDaemonState {
         effect: SoftwareEffect::RainbowWave,
@@ -985,7 +1282,11 @@ async fn test_max_brightness_dynamic_range() {
     app.audio_level = 0;
     app.mic_level = 0;
     let col0 = app.compute_voice_pulse_color();
-    assert_eq!(col0, rogtui::backend::types::RgbColor::new(0, 0, 0), "Max brightness must drop to 0 on silence");
+    assert_eq!(
+        col0,
+        rogtui::backend::types::RgbColor::new(0, 0, 0),
+        "Max brightness must drop to 0 on silence"
+    );
 }
 
 #[tokio::test]
@@ -997,12 +1298,24 @@ async fn test_rgb_tab_hides_rgb_sliders_for_presets() {
 
     // Set to Spectrum Cycle preset
     app.aura_data.color1 = rogtui::backend::types::RgbColor::new(1, 1, 1);
-    assert!(!rogtui::ui::aura::is_aura_field_supported(&app, 3), "Field 3 (R) must NOT be supported for Spectrum Cycle");
-    assert!(!rogtui::ui::aura::is_aura_field_supported(&app, 4), "Field 4 (G) must NOT be supported for Spectrum Cycle");
-    assert!(!rogtui::ui::aura::is_aura_field_supported(&app, 5), "Field 5 (B) must NOT be supported for Spectrum Cycle");
+    assert!(
+        !rogtui::ui::aura::is_aura_field_supported(&app, 3),
+        "Field 3 (R) must NOT be supported for Spectrum Cycle"
+    );
+    assert!(
+        !rogtui::ui::aura::is_aura_field_supported(&app, 4),
+        "Field 4 (G) must NOT be supported for Spectrum Cycle"
+    );
+    assert!(
+        !rogtui::ui::aura::is_aura_field_supported(&app, 5),
+        "Field 5 (B) must NOT be supported for Spectrum Cycle"
+    );
 
     // But Preset (field 2) must be supported
-    assert!(rogtui::ui::aura::is_aura_field_supported(&app, 2), "Field 2 (Preset) must be supported");
+    assert!(
+        rogtui::ui::aura::is_aura_field_supported(&app, 2),
+        "Field 2 (Preset) must be supported"
+    );
 }
 
 #[tokio::test]
@@ -1013,15 +1326,27 @@ async fn test_breathe_primary_and_secondary_updates() {
     app.aura_mode = 1;
     app.active_software_effect = rogtui::backend::types::SoftwareEffect::None;
 
-    assert!(rogtui::ui::aura::is_aura_field_supported(&app, 2), "Primary color supported in Breathe");
+    assert!(
+        rogtui::ui::aura::is_aura_field_supported(&app, 2),
+        "Primary color supported in Breathe"
+    );
     // On single-zone hardware (TUF / has_multizone_rgb == false), field 6 (Secondary color) must be hidden
     app.has_multizone_rgb = false;
-    assert!(!rogtui::ui::aura::is_aura_field_supported(&app, 6), "Secondary color must be hidden on single-zone hardware");
+    assert!(
+        !rogtui::ui::aura::is_aura_field_supported(&app, 6),
+        "Secondary color must be hidden on single-zone hardware"
+    );
 
     // On multi-zone hardware (ROG multi-zone), field 6 must be enabled
     app.has_multizone_rgb = true;
-    assert!(rogtui::ui::aura::is_aura_field_supported(&app, 6), "Secondary color supported on multi-zone ROG in Breathe");
-    assert!(rogtui::ui::aura::is_aura_field_supported(&app, 7), "Speed supported in Breathe");
+    assert!(
+        rogtui::ui::aura::is_aura_field_supported(&app, 6),
+        "Secondary color supported on multi-zone ROG in Breathe"
+    );
+    assert!(
+        rogtui::ui::aura::is_aura_field_supported(&app, 7),
+        "Speed supported in Breathe"
+    );
 
     // Test secondary color update via handler
     app.aura_selected_field = 6;
@@ -1030,8 +1355,15 @@ async fn test_breathe_primary_and_secondary_updates() {
         crossterm::event::KeyModifiers::empty(),
     );
     rogtui::handler::handle_key_event(&mut app, key_right).await;
-    let data = app.backend.get_aura_mode_data().await.expect("aura mode data");
-    assert_eq!(data.color2, app.aura_data.color2, "Secondary color must sync to backend");
+    let data = app
+        .backend
+        .get_aura_mode_data()
+        .await
+        .expect("aura mode data");
+    assert_eq!(
+        data.color2, app.aura_data.color2,
+        "Secondary color must sync to backend"
+    );
 
     // Test primary color update via handler
     app.aura_selected_field = 2;
@@ -1040,8 +1372,15 @@ async fn test_breathe_primary_and_secondary_updates() {
         crossterm::event::KeyModifiers::empty(),
     );
     rogtui::handler::handle_key_event(&mut app, key_left).await;
-    let data2 = app.backend.get_aura_mode_data().await.expect("aura mode data");
-    assert_eq!(data2.color1, app.aura_data.color1, "Primary color must sync to backend");
+    let data2 = app
+        .backend
+        .get_aura_mode_data()
+        .await
+        .expect("aura mode data");
+    assert_eq!(
+        data2.color1, app.aura_data.color1,
+        "Primary color must sync to backend"
+    );
 }
 
 #[tokio::test]
@@ -1055,8 +1394,14 @@ async fn test_dynamic_theme_sentinel_and_static_mode_presets() {
     app.active_software_effect = rogtui::backend::types::SoftwareEffect::None;
     let static_presets = rogtui::ui::aura::get_presets_for_app(&app);
     for (name, col) in &static_presets {
-        assert_ne!(*name, "Dynamic Theme", "Static mode must not have Dynamic Theme");
-        assert_ne!(*name, "Spectrum Cycle", "Static mode must not have Spectrum Cycle");
+        assert_ne!(
+            *name, "Dynamic Theme",
+            "Static mode must not have Dynamic Theme"
+        );
+        assert_ne!(
+            *name, "Spectrum Cycle",
+            "Static mode must not have Spectrum Cycle"
+        );
         assert_ne!(*col, rogtui::ui::aura::SENTINEL_DYNAMIC_THEME);
         assert_ne!(*col, rogtui::ui::aura::SENTINEL_SPECTRUM_CYCLE);
     }
@@ -1064,8 +1409,12 @@ async fn test_dynamic_theme_sentinel_and_static_mode_presets() {
     // 2. In Software mode (e.g. AudioPulse), presets MUST contain Dynamic Theme and Spectrum Cycle
     app.active_software_effect = rogtui::backend::types::SoftwareEffect::AudioPulse;
     let soft_presets = rogtui::ui::aura::get_presets_for_app(&app);
-    assert!(soft_presets.iter().any(|(name, _)| *name == "Dynamic Theme"));
-    assert!(soft_presets.iter().any(|(name, _)| *name == "Spectrum Cycle"));
+    assert!(soft_presets
+        .iter()
+        .any(|(name, _)| *name == "Dynamic Theme"));
+    assert!(soft_presets
+        .iter()
+        .any(|(name, _)| *name == "Spectrum Cycle"));
 
     // 3. Dynamic Theme sentinel is sticky and deterministic
     assert_eq!(
@@ -1094,8 +1443,14 @@ async fn test_dynamic_theme_sentinel_and_static_mode_presets() {
         crossterm::event::KeyModifiers::empty(),
     );
     rogtui::handler::handle_key_event(&mut app, key_right).await;
-    assert_eq!(app.aura_brightness, 1, "Brightness should increment from 0 to 1");
-    assert_eq!(app.active_software_effect, rogtui::backend::types::SoftwareEffect::Strobe);
+    assert_eq!(
+        app.aura_brightness, 1,
+        "Brightness should increment from 0 to 1"
+    );
+    assert_eq!(
+        app.active_software_effect,
+        rogtui::backend::types::SoftwareEffect::Strobe
+    );
 }
 
 #[tokio::test]
@@ -1108,7 +1463,10 @@ async fn test_pulse_mode_color_picker_and_presets() {
     app.active_software_effect = rogtui::backend::types::SoftwareEffect::None;
 
     // Field 2 (Preset) must be supported in Pulse mode
-    assert!(rogtui::ui::aura::is_aura_field_supported(&app, 2), "Preset supported in Pulse mode");
+    assert!(
+        rogtui::ui::aura::is_aura_field_supported(&app, 2),
+        "Preset supported in Pulse mode"
+    );
 
     // Enter or 'c' on Field 2 opens the color picker modal
     app.aura_selected_field = 2;
@@ -1117,7 +1475,10 @@ async fn test_pulse_mode_color_picker_and_presets() {
         crossterm::event::KeyModifiers::empty(),
     );
     rogtui::handler::handle_key_event(&mut app, key_c).await;
-    assert!(app.show_color_picker_modal, "Pressing 'c' in Pulse mode must open Color Picker modal");
+    assert!(
+        app.show_color_picker_modal,
+        "Pressing 'c' in Pulse mode must open Color Picker modal"
+    );
 
     // Adjusting slider inside color picker must update color1 and sync to hardware
     let key_right = crossterm::event::KeyEvent::new(
@@ -1125,7 +1486,10 @@ async fn test_pulse_mode_color_picker_and_presets() {
         crossterm::event::KeyModifiers::empty(),
     );
     rogtui::handler::handle_key_event(&mut app, key_right).await;
-    assert!(app.user_custom_color, "Adjusting color in picker sets user_custom_color");
+    assert!(
+        app.user_custom_color,
+        "Adjusting color in picker sets user_custom_color"
+    );
 
     // Enter applies the custom color and closes modal
     let key_enter = crossterm::event::KeyEvent::new(
@@ -1133,7 +1497,10 @@ async fn test_pulse_mode_color_picker_and_presets() {
         crossterm::event::KeyModifiers::empty(),
     );
     rogtui::handler::handle_key_event(&mut app, key_enter).await;
-    assert!(!app.show_color_picker_modal, "Pressing Enter closes color picker");
+    assert!(
+        !app.show_color_picker_modal,
+        "Pressing Enter closes color picker"
+    );
     assert_eq!(app.aura_mode, 10, "Pulse mode remains active in backend");
 }
 
@@ -1152,13 +1519,20 @@ async fn test_ambient_audio_sync_dynamic_modulation() {
     app.aura_brightness = 1;
     app.audio_service.set_audio_level(0);
     let col_silent = app.compute_ambient_audio_sync_color();
-    assert_eq!(col_silent, rogtui::backend::types::RgbColor::new(0, 0, 0), "Silence at brightness 1 results in off/black");
+    assert_eq!(
+        col_silent,
+        rogtui::backend::types::RgbColor::new(0, 0, 0),
+        "Silence at brightness 1 results in off/black"
+    );
 
     // When audio level hits 80%, brightness and energy pulse to full vibrancy
     app.aura_brightness = 3;
     app.audio_service.set_audio_level(80);
     let col_loud = app.compute_ambient_audio_sync_color();
-    assert!(col_loud.r > 0 || col_loud.g > 0 || col_loud.b > 0, "Loud audio pulses ambient scene color vividly");
+    assert!(
+        col_loud.r > 0 || col_loud.g > 0 || col_loud.b > 0,
+        "Loud audio pulses ambient scene color vividly"
+    );
 }
 
 #[tokio::test]
@@ -1205,7 +1579,10 @@ async fn test_color_picker_from_dynamic_theme_auto_switches_to_custom() {
 
     // Opening color picker must resolve system theme color and set user_custom_color = true
     app.open_color_picker(1);
-    assert!(app.user_custom_color, "Opening picker sets user_custom_color to true");
+    assert!(
+        app.user_custom_color,
+        "Opening picker sets user_custom_color to true"
+    );
     assert_ne!(
         app.aura_data.color1,
         rogtui::ui::aura::SENTINEL_DYNAMIC_THEME,
@@ -1238,10 +1615,12 @@ async fn test_mode_and_preset_row_rendering_no_clipping_no_duplicates() {
     let terminal_backend = ratatui::backend::TestBackend::new(80, 24);
     let mut terminal = ratatui::Terminal::new(terminal_backend).unwrap();
 
-    terminal.draw(|f| {
-        let area = f.area();
-        rogtui::ui::aura::render_aura(f, &app, area);
-    }).unwrap();
+    terminal
+        .draw(|f| {
+            let area = f.area();
+            rogtui::ui::aura::render_aura(f, &app, area);
+        })
+        .unwrap();
 
     let buffer = terminal.backend().buffer();
     let mut found_preset_row = false;
@@ -1269,16 +1648,31 @@ async fn test_mode_and_preset_row_rendering_no_clipping_no_duplicates() {
 #[tokio::test]
 async fn test_audio_monitor_source_classification() {
     let dsp_monitor = "effect_input.Dolby_Speaker.monitor";
-    let is_dsp_monitor = dsp_monitor.ends_with(".monitor") || dsp_monitor.contains(".monitor") || dsp_monitor == "@DEFAULT_MONITOR@";
-    assert!(is_dsp_monitor, "Dolby effect monitor must be classified as a monitor, not a mic");
+    let is_dsp_monitor = dsp_monitor.ends_with(".monitor")
+        || dsp_monitor.contains(".monitor")
+        || dsp_monitor == "@DEFAULT_MONITOR@";
+    assert!(
+        is_dsp_monitor,
+        "Dolby effect monitor must be classified as a monitor, not a mic"
+    );
 
     let alsa_monitor = "alsa_output.pci-0000_00_1f.3.analog-stereo.monitor";
-    let is_alsa_monitor = alsa_monitor.ends_with(".monitor") || alsa_monitor.contains(".monitor") || alsa_monitor == "@DEFAULT_MONITOR@";
-    assert!(is_alsa_monitor, "ALSA monitor must be classified as a monitor");
+    let is_alsa_monitor = alsa_monitor.ends_with(".monitor")
+        || alsa_monitor.contains(".monitor")
+        || alsa_monitor == "@DEFAULT_MONITOR@";
+    assert!(
+        is_alsa_monitor,
+        "ALSA monitor must be classified as a monitor"
+    );
 
     let mic_input = "alsa_input.pci-0000_00_1f.3.analog-stereo";
-    let is_mic_monitor = mic_input.ends_with(".monitor") || mic_input.contains(".monitor") || mic_input == "@DEFAULT_MONITOR@";
-    assert!(!is_mic_monitor, "ALSA microphone input must not be classified as a monitor");
+    let is_mic_monitor = mic_input.ends_with(".monitor")
+        || mic_input.contains(".monitor")
+        || mic_input == "@DEFAULT_MONITOR@";
+    assert!(
+        !is_mic_monitor,
+        "ALSA microphone input must not be classified as a monitor"
+    );
 }
 
 #[tokio::test]
@@ -1297,7 +1691,10 @@ async fn test_brightness_off_to_low_restores_and_applies_effect() {
     );
     rogtui::handler::handle_key_event(&mut app, key_right).await;
 
-    assert_eq!(app.aura_brightness, 1, "Brightness must increase from Off to Low");
+    assert_eq!(
+        app.aura_brightness, 1,
+        "Brightness must increase from Off to Low"
+    );
     assert_eq!(
         app.active_software_effect,
         rogtui::backend::types::SoftwareEffect::AudioPulse,
@@ -1355,8 +1752,14 @@ async fn test_audio_pulse_bass_drop_and_high_point_dynamics() {
 
     let (norm_h, _, _) = normal_col.to_hsv();
     let (punch_h, _, _) = punch_col.to_hsv();
-    assert_ne!(norm_h, punch_h, "Bass drop must trigger dynamic harmonic energy shift on preset hue");
-    assert!(punch_col.g > normal_col.g || punch_col.b > normal_col.b, "Bass drop must dramatically punch brightness");
+    assert_ne!(
+        norm_h, punch_h,
+        "Bass drop must trigger dynamic harmonic energy shift on preset hue"
+    );
+    assert!(
+        punch_col.g > normal_col.g || punch_col.b > normal_col.b,
+        "Bass drop must dramatically punch brightness"
+    );
 }
 
 #[tokio::test]
@@ -1429,13 +1832,22 @@ async fn test_rainbow_wave_and_color_cycle_smoothness() {
     app.aura_data.speed = "Med".to_string();
     app.rainbow_wave_hue = 0.0;
     let _ = app.compute_rainbow_wave_color();
-    assert_eq!(app.rainbow_wave_hue, 8.0, "Rainbow wave med speed should step 8 degrees for fluid sweep");
+    assert_eq!(
+        app.rainbow_wave_hue, 8.0,
+        "Rainbow wave med speed should step 8 degrees for fluid sweep"
+    );
 
     // Color cycle step should crossfade continuously with cosine easing
     app.color_cycle_progress = 0.5; // Halfway between red and orange
     let col = app.compute_color_cycle_color();
-    assert!(col.r > 200, "Red channel must remain high during red-orange transition");
-    assert!(col.g > 30, "Green channel must be active for orange crossfade");
+    assert!(
+        col.r > 200,
+        "Red channel must remain high during red-orange transition"
+    );
+    assert!(
+        col.g > 30,
+        "Green channel must be active for orange crossfade"
+    );
 }
 
 #[tokio::test]
@@ -1462,7 +1874,11 @@ async fn test_audio_multi_band_beats_vocals_high_and_low() {
     assert_eq!(app.audio_mid, 90);
     assert_eq!(app.audio_bass, 15);
     // Vocals must maintain luminous output without dipping to black during bass lulls
-    assert!(vocal_col.b > 100, "Vocals must keep lighting brightly illuminated (got b={})", vocal_col.b);
+    assert!(
+        vocal_col.b > 100,
+        "Vocals must keep lighting brightly illuminated (got b={})",
+        vocal_col.b
+    );
 
     // 2. High treble transient (cymbals / hi-hats / shimmer)
     app.audio_service.set_audio_level(70);
@@ -1473,7 +1889,11 @@ async fn test_audio_multi_band_beats_vocals_high_and_low() {
 
     let treble_col = app.compute_audio_pulse_color();
     let (_, treble_s, _) = treble_col.to_hsv();
-    assert!(treble_s >= 90.0, "High treble transients must intensify color saturation (got s={})", treble_s);
+    assert!(
+        treble_s >= 90.0,
+        "High treble transients must intensify color saturation (got s={})",
+        treble_s
+    );
 
     // 3. Silence at Low brightness (1) must turn completely off
     app.aura_brightness = 1;
@@ -1503,7 +1923,7 @@ async fn test_audio_pulse_preserves_last_used_color_and_preset() {
 
     // 2. User switches to Audio Pulse via key handler
     app.aura_selected_field = 1; // Mode field
-    // Cycle to Audio Pulse (mode index 11)
+                                 // Cycle to Audio Pulse (mode index 11)
     for _ in 0..11 {
         let key_right = crossterm::event::KeyEvent::new(
             crossterm::event::KeyCode::Right,
@@ -1511,7 +1931,10 @@ async fn test_audio_pulse_preserves_last_used_color_and_preset() {
         );
         rogtui::handler::handle_key_event(&mut app, key_right).await;
     }
-    assert_eq!(app.active_software_effect, rogtui::backend::types::SoftwareEffect::AudioPulse);
+    assert_eq!(
+        app.active_software_effect,
+        rogtui::backend::types::SoftwareEffect::AudioPulse
+    );
 
     // 3. Audio Pulse MUST preserve Red, not get reset to cyan or custom!
     assert_eq!(
@@ -1530,8 +1953,15 @@ async fn test_audio_pulse_preserves_last_used_color_and_preset() {
     app.audio_service.set_bass_level(40);
     app.audio_service.set_mid_level(40);
     let pulse_col = app.compute_audio_pulse_color();
-    assert!(pulse_col.r > 100, "Red channel must dominate for Red preset, got r={}", pulse_col.r);
-    assert_eq!(pulse_col.b, 0, "Blue channel must be 0 for pure Red preset (not cyan)");
+    assert!(
+        pulse_col.r > 100,
+        "Red channel must dominate for Red preset, got r={}",
+        pulse_col.r
+    );
+    assert_eq!(
+        pulse_col.b, 0,
+        "Blue channel must be 0 for pure Red preset (not cyan)"
+    );
 
     // 5. User changes preset in Audio Pulse to Sunset Amber
     app.aura_selected_field = 2; // Preset field
@@ -1592,13 +2022,34 @@ async fn test_footer_renders_keybinds_and_status_simultaneously() {
         footer_text.push_str(buffer[(x, 23)].symbol());
     }
 
-    assert!(footer_text.contains("m/M"), "Footer must contain mode shortcut 'm/M': {footer_text}");
-    assert!(footer_text.contains("mode"), "Footer must contain 'mode' label: {footer_text}");
-    assert!(footer_text.contains("p/P"), "Footer must contain preset shortcut 'p/P': {footer_text}");
-    assert!(footer_text.contains("preset"), "Footer must contain 'preset' label: {footer_text}");
-    assert!(footer_text.contains("[ok]"), "Footer must contain status indicator '[ok]': {footer_text}");
-    assert!(footer_text.contains("help"), "Footer must contain 'help': {footer_text}");
-    assert!(footer_text.contains("quit"), "Footer must contain 'quit': {footer_text}");
+    assert!(
+        footer_text.contains("m/M"),
+        "Footer must contain mode shortcut 'm/M': {footer_text}"
+    );
+    assert!(
+        footer_text.contains("mode"),
+        "Footer must contain 'mode' label: {footer_text}"
+    );
+    assert!(
+        footer_text.contains("p/P"),
+        "Footer must contain preset shortcut 'p/P': {footer_text}"
+    );
+    assert!(
+        footer_text.contains("preset"),
+        "Footer must contain 'preset' label: {footer_text}"
+    );
+    assert!(
+        footer_text.contains("[ok]"),
+        "Footer must contain status indicator '[ok]': {footer_text}"
+    );
+    assert!(
+        footer_text.contains("help"),
+        "Footer must contain 'help': {footer_text}"
+    );
+    assert!(
+        footer_text.contains("quit"),
+        "Footer must contain 'quit': {footer_text}"
+    );
 }
 
 #[tokio::test]
@@ -1636,11 +2087,3 @@ async fn test_external_rgb_state_sync_and_persistence() {
     std::fs::remove_file(path).expect("remove test state");
     std::fs::remove_dir(dir).expect("remove test directory");
 }
-
-
-
-
-
-
-
-

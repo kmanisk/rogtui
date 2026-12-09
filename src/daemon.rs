@@ -1,8 +1,8 @@
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
-use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
 
 use crate::app::AppState;
 use crate::backend::real::RealBackend;
@@ -70,7 +70,9 @@ pub fn is_ui_running() -> bool {
 }
 
 pub fn get_state_file_mtime() -> Option<std::time::SystemTime> {
-    fs::metadata(get_state_file_path()).ok().and_then(|m| m.modified().ok())
+    fs::metadata(get_state_file_path())
+        .ok()
+        .and_then(|m| m.modified().ok())
 }
 
 pub fn is_daemon_running() -> Option<u32> {
@@ -107,7 +109,10 @@ pub fn save_state<B: crate::backend::Backend>(app: &AppState<B>) -> Result<()> {
     save_state_at(app, &get_state_file_path())
 }
 
-pub fn save_state_at<B: crate::backend::Backend>(app: &AppState<B>, path: &std::path::Path) -> Result<()> {
+pub fn save_state_at<B: crate::backend::Backend>(
+    app: &AppState<B>,
+    path: &std::path::Path,
+) -> Result<()> {
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

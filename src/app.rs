@@ -81,12 +81,21 @@ pub enum ConfirmAction {
     ResetFanCurve(PlatformProfile),
     DiscardFanChangesSwitchFan(usize),
     DiscardFanChangesSwitchProfile(PlatformProfile),
-    ApplyArmouryAttr { node_name: String, value: i32, display_name: String },
-    RestoreArmouryDefault { node_name: String, display_name: String },
+    ApplyArmouryAttr {
+        node_name: String,
+        value: i32,
+        display_name: String,
+    },
+    RestoreArmouryDefault {
+        node_name: String,
+        display_name: String,
+    },
     SaveAuraFirmware,
 }
 
 pub struct AudioCaptureService {
+    capture: crate::capture::CaptureProcess,
+    last_start: Option<Instant>,
     running: Arc<AtomicBool>,
     mic_level: Arc<AtomicU8>,
     raw_mic_level: Arc<AtomicU8>,
@@ -109,6 +118,8 @@ impl Default for AudioCaptureService {
 impl AudioCaptureService {
     pub fn new() -> Self {
         Self {
+            capture: Default::default(),
+            last_start: None,
             running: Arc::new(AtomicBool::new(false)),
             mic_level: Arc::new(AtomicU8::new(0)),
             raw_mic_level: Arc::new(AtomicU8::new(0)),
@@ -127,11 +138,29 @@ impl AudioCaptureService {
         if self.current_source.as_deref() == Some(source) && self.running.load(Ordering::Relaxed) {
             return;
         }
+        let mut command = std::process::Command::new("parec");
+        command.args([
+            "--raw",
+            "--latency-msec=25",
+            "--channels=1",
+            "--rate=8000",
+            "--format=s16le",
+            "-d",
+            source,
+        ]);
+        self.start_with_command(source, command);
+    }
+
+    fn start_with_command(&mut self, source: &str, mut command: std::process::Command) {
         self.stop();
 
+        self.last_start = Some(Instant::now());
         self.running.store(true, Ordering::Relaxed);
+        let capture = self.capture.clone();
         let running_clone = self.running.clone();
-        let is_monitor = source.ends_with(".monitor") || source.contains(".monitor") || source == "@DEFAULT_MONITOR@";
+        let is_monitor = source.ends_with(".monitor")
+            || source.contains(".monitor")
+            || source == "@DEFAULT_MONITOR@";
         let is_mic = !is_monitor;
         let output_atomic = if is_mic {
             self.mic_level.clone()
@@ -144,31 +173,11 @@ impl AudioCaptureService {
         let punch_atomic = self.bass_punch.clone();
         let voice_sens_atomic = self.voice_sensitivity.clone();
         let raw_mic_atomic = self.raw_mic_level.clone();
-        let src_str = source.to_string();
-
         let handle = std::thread::spawn(move || {
-            let mut child = match std::process::Command::new("parec")
-                .args([
-                    "--raw",
-                    "--latency-msec=25",
-                    "--channels=1",
-                    "--rate=8000",
-                    "--format=s16le",
-                    "-d",
-                    &src_str,
-                ])
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-            {
-                Ok(c) => c,
-                Err(_) => return,
-            };
-
-            let mut stdout = match child.stdout.take() {
-                Some(s) => s,
-                None => {
-                    let _ = child.kill();
+            let mut stdout = match capture.spawn(&running_clone, &mut command) {
+                Ok(stdout) => stdout,
+                Err(_) => {
+                    running_clone.store(false, Ordering::Relaxed);
                     return;
                 }
             };
@@ -185,18 +194,18 @@ impl AudioCaptureService {
             let mut mid_filter_state: f32 = 0.0;
             let mut rolling_bass_avg: f32 = 300.0;
 
-            while running_clone.load(Ordering::Relaxed) {
+            'capture: while running_clone.load(Ordering::Relaxed) {
                 let mut read_bytes = 0;
                 while read_bytes < buf.len() && running_clone.load(Ordering::Relaxed) {
                     match stdout.read(&mut buf[read_bytes..]) {
-                        Ok(0) => break,
+                        Ok(0) => break 'capture,
                         Ok(n) => read_bytes += n,
-                        Err(_) => break,
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(_) => break 'capture,
                     }
                 }
                 if read_bytes < 2 {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                    continue;
+                    break;
                 }
 
                 let num_samples = read_bytes / 2;
@@ -210,6 +219,10 @@ impl AudioCaptureService {
                     let amp = sample.abs();
                     if amp > max_amp {
                         max_amp = amp;
+                    }
+
+                    if is_mic {
+                        continue;
                     }
 
                     // Low-pass filter for sub-bass/bass: cutoff ~200 Hz at 8000 Hz (alpha ≈ 0.136)
@@ -239,18 +252,25 @@ impl AudioCaptureService {
                     let raw_meter = ((current_f / 3200.0) * 100.0).clamp(0.0, 100.0) as u8;
                     raw_mic_atomic.store(raw_meter, Ordering::Relaxed);
 
-                    let sens = voice_sens_atomic.load(Ordering::Relaxed).clamp(10, 100) as f32 / 100.0;
+                    let sens =
+                        voice_sens_atomic.load(Ordering::Relaxed).clamp(10, 100) as f32 / 100.0;
                     let speech_gate = 100.0 + (1.0 - sens) * 650.0;
                     let raw_ratio = if current_f <= speech_gate {
                         0.0
                     } else {
-                        let ceiling = (rolling_peak * 0.95).max(current_f).max(speech_gate + 600.0);
+                        let ceiling = (rolling_peak * 0.95)
+                            .max(current_f)
+                            .max(speech_gate + 600.0);
                         rolling_peak = ceiling;
                         ((current_f - speech_gate) / (ceiling - speech_gate)).clamp(0.0, 1.0)
                     };
                     decay_brightness = (decay_brightness * 0.70).max(raw_ratio);
-                    if decay_brightness < 0.02 { decay_brightness = 0.0; }
-                    let level = (decay_brightness.powf(1.3) * 100.0).round().clamp(0.0, 100.0) as u8;
+                    if decay_brightness < 0.02 {
+                        decay_brightness = 0.0;
+                    }
+                    let level = (decay_brightness.powf(1.3) * 100.0)
+                        .round()
+                        .clamp(0.0, 100.0) as u8;
                     output_atomic.store(level, Ordering::Relaxed);
                 } else {
                     // Monitor audio: compute overall level, bass level, vocal/mid level, treble level, and beat drop punch
@@ -263,8 +283,12 @@ impl AudioCaptureService {
                         ((current_f - noise_floor) / (ceiling - noise_floor)).clamp(0.0, 1.0)
                     };
                     decay_brightness = (decay_brightness * 0.65).max(raw_ratio);
-                    if decay_brightness < 0.02 { decay_brightness = 0.0; }
-                    let level = (decay_brightness.powf(1.15) * 100.0).round().clamp(0.0, 100.0) as u8;
+                    if decay_brightness < 0.02 {
+                        decay_brightness = 0.0;
+                    }
+                    let level = (decay_brightness.powf(1.15) * 100.0)
+                        .round()
+                        .clamp(0.0, 100.0) as u8;
                     output_atomic.store(level, Ordering::Relaxed);
 
                     // Bass energy & bass drop detection (sub-bass / kick drum < 200 Hz)
@@ -275,8 +299,11 @@ impl AudioCaptureService {
                         ((max_bass_amp - 35.0) / (bass_ceiling - 35.0)).clamp(0.0, 1.0)
                     };
                     decay_bass = (decay_bass * 0.60).max(raw_bass);
-                    if decay_bass < 0.02 { decay_bass = 0.0; }
-                    let bass_level = (decay_bass.powf(1.10) * 100.0).round().clamp(0.0, 100.0) as u8;
+                    if decay_bass < 0.02 {
+                        decay_bass = 0.0;
+                    }
+                    let bass_level =
+                        (decay_bass.powf(1.10) * 100.0).round().clamp(0.0, 100.0) as u8;
                     bass_atomic.store(bass_level, Ordering::Relaxed);
 
                     // Vocal / Mid-range energy (vocals, speech, lead melodic instruments: 200 Hz - 2200 Hz)
@@ -287,12 +314,18 @@ impl AudioCaptureService {
                         ((max_mid_amp - 35.0) / (mid_ceiling - 35.0)).clamp(0.0, 1.0)
                     };
                     decay_mid = (decay_mid * 0.62).max(raw_mid);
-                    if decay_mid < 0.02 { decay_mid = 0.0; }
+                    if decay_mid < 0.02 {
+                        decay_mid = 0.0;
+                    }
                     let mid_level = (decay_mid.powf(1.15) * 100.0).round().clamp(0.0, 100.0) as u8;
                     mid_atomic.store(mid_level, Ordering::Relaxed);
 
                     // Beat drop / kick drum transient spike:
-                    let bass_ratio = if rolling_bass_avg > 50.0 { max_bass_amp / rolling_bass_avg } else { 1.0 };
+                    let bass_ratio = if rolling_bass_avg > 50.0 {
+                        max_bass_amp / rolling_bass_avg
+                    } else {
+                        1.0
+                    };
                     rolling_bass_avg = rolling_bass_avg * 0.90 + max_bass_amp * 0.10;
 
                     let raw_punch = if bass_ratio > 1.25 && max_bass_amp > 200.0 {
@@ -301,8 +334,13 @@ impl AudioCaptureService {
                         0.0
                     };
                     decay_punch = (decay_punch * 0.50).max(raw_punch);
-                    if decay_punch < 2.0 { decay_punch = 0.0; }
-                    punch_atomic.store(decay_punch.round().clamp(0.0, 100.0) as u8, Ordering::Relaxed);
+                    if decay_punch < 2.0 {
+                        decay_punch = 0.0;
+                    }
+                    punch_atomic.store(
+                        decay_punch.round().clamp(0.0, 100.0) as u8,
+                        Ordering::Relaxed,
+                    );
 
                     // Treble energy (high frequencies / hi-hats / crests > 2200 Hz)
                     let treble_ceiling = (rolling_peak * 0.70).max(max_treble_amp).max(350.0);
@@ -312,14 +350,27 @@ impl AudioCaptureService {
                         ((max_treble_amp - 25.0) / (treble_ceiling - 25.0)).clamp(0.0, 1.0)
                     };
                     decay_treble = (decay_treble * 0.55).max(raw_treble);
-                    if decay_treble < 0.02 { decay_treble = 0.0; }
-                    let treble_level = (decay_treble.powf(1.20) * 100.0).round().clamp(0.0, 100.0) as u8;
+                    if decay_treble < 0.02 {
+                        decay_treble = 0.0;
+                    }
+                    let treble_level =
+                        (decay_treble.powf(1.20) * 100.0).round().clamp(0.0, 100.0) as u8;
                     treble_atomic.store(treble_level, Ordering::Relaxed);
                 }
             }
 
-            let _ = child.kill();
-            let _ = child.wait();
+            capture.terminate();
+            for level in [
+                &output_atomic,
+                &raw_mic_atomic,
+                &bass_atomic,
+                &mid_atomic,
+                &treble_atomic,
+                &punch_atomic,
+            ] {
+                level.store(0, Ordering::Relaxed);
+            }
+            running_clone.store(false, Ordering::Relaxed);
         });
 
         self.thread_handle = Some(handle);
@@ -379,13 +430,13 @@ impl AudioCaptureService {
     }
 
     pub fn stop(&mut self) {
-        if self.running.load(Ordering::Relaxed) {
-            self.running.store(false, Ordering::Relaxed);
-            if let Some(h) = self.thread_handle.take() {
-                let _ = h.join();
-            }
+        self.running.store(false, Ordering::Relaxed);
+        self.capture.terminate();
+        if let Some(h) = self.thread_handle.take() {
+            let _ = h.join();
         }
         self.current_source = None;
+        self.last_start = None;
         self.mic_level.store(0, Ordering::Relaxed);
         self.raw_mic_level.store(0, Ordering::Relaxed);
         self.audio_level.store(0, Ordering::Relaxed);
@@ -447,14 +498,28 @@ impl AudioCaptureService {
         self.bass_punch.store(val, Ordering::Relaxed);
     }
 
+    fn can_start_capture(&self, monitor: bool) -> bool {
+        let same_role = self.current_source.as_deref().is_some_and(|source| {
+            (source.contains(".monitor") || source == "@DEFAULT_MONITOR@") == monitor
+        });
+        !same_role
+            || self
+                .last_start
+                .is_none_or(|start| start.elapsed() >= std::time::Duration::from_secs(1))
+    }
+
     pub fn is_monitoring(&self) -> bool {
         self.running.load(Ordering::Relaxed)
-            && self.current_source.as_ref().map_or(false, |s| s.ends_with(".monitor") || s.contains(".monitor") || s == "@DEFAULT_MONITOR@")
+            && self.current_source.as_ref().is_some_and(|s| {
+                s.ends_with(".monitor") || s.contains(".monitor") || s == "@DEFAULT_MONITOR@"
+            })
     }
 
     pub fn is_mic_capturing(&self) -> bool {
         self.running.load(Ordering::Relaxed)
-            && self.current_source.as_ref().map_or(false, |s| !s.ends_with(".monitor") && !s.contains(".monitor") && s != "@DEFAULT_MONITOR@")
+            && self.current_source.as_ref().is_some_and(|s| {
+                !s.ends_with(".monitor") && !s.contains(".monitor") && s != "@DEFAULT_MONITOR@"
+            })
     }
 
     /// Automatically find the active audio output monitor on PipeWire/PulseAudio.
@@ -482,6 +547,7 @@ impl Drop for AudioCaptureService {
 }
 
 pub struct AmbientCaptureService {
+    capture: crate::capture::CaptureProcess,
     running: Arc<AtomicBool>,
     latest_color: Arc<Mutex<Option<RgbColor>>>,
     thread_handle: Option<JoinHandle<()>>,
@@ -496,6 +562,7 @@ impl Default for AmbientCaptureService {
 impl AmbientCaptureService {
     pub fn new() -> Self {
         Self {
+            capture: Default::default(),
             running: Arc::new(AtomicBool::new(false)),
             latest_color: Arc::new(Mutex::new(None)),
             thread_handle: None,
@@ -506,45 +573,48 @@ impl AmbientCaptureService {
         if self.running.load(Ordering::Relaxed) {
             return;
         }
+        let mut command = std::process::Command::new("grim");
+        command.args(["-g", "0,400 1920x770", "-s", "0.05", "-t", "ppm", "-"]);
+        self.start_with_command(command);
+    }
+
+    fn start_with_command(&mut self, mut command: std::process::Command) {
         self.running.store(true, Ordering::Relaxed);
+        let capture = self.capture.clone();
         let running_clone = self.running.clone();
         let color_arc = self.latest_color.clone();
 
         let handle = std::thread::spawn(move || {
             let mut smoothed: Option<RgbColor> = None;
+            let mut frame = Vec::with_capacity(16 * 1024);
 
             while running_clone.load(Ordering::Relaxed) {
-                // G-Helper bounds: crop top 1/3 and bottom panel
-                // grim -g "0,400 1920x770" -s 0.05 -t ppm -
-                let output = std::process::Command::new("grim")
-                    .args(["-g", "0,400 1920x770", "-s", "0.05", "-t", "ppm", "-"])
-                    .output();
-
-                if let Ok(out) = output {
-                    if out.status.success() && out.stdout.len() >= 15 {
-                        if let Some(raw_avg) = parse_ppm_dominant(&out.stdout) {
-                            // G-Helper UpSaturation (+0.3)
-                            let saturated = up_saturation(raw_avg, 0.3);
-                            // G-Helper exponential smooth (0.65)
-                            let final_color = match smoothed {
-                                Some(prev) => {
-                                    let s = smooth_color(saturated, prev, 0.65);
-                                    smoothed = Some(s);
-                                    s
-                                }
-                                None => {
-                                    smoothed = Some(saturated);
-                                    saturated
-                                }
-                            };
-                            if let Ok(mut lock) = color_arc.lock() {
-                                *lock = Some(final_color);
+                if capture
+                    .read_frame(&running_clone, &mut command, &mut frame)
+                    .is_ok()
+                {
+                    if let Some(raw_avg) = parse_ppm_dominant(&frame) {
+                        // G-Helper UpSaturation (+0.3)
+                        let saturated = up_saturation(raw_avg, 0.3);
+                        // G-Helper exponential smooth (0.65)
+                        let final_color = match smoothed {
+                            Some(prev) => {
+                                let s = smooth_color(saturated, prev, 0.65);
+                                smoothed = Some(s);
+                                s
                             }
+                            None => {
+                                smoothed = Some(saturated);
+                                saturated
+                            }
+                        };
+                        if let Ok(mut lock) = color_arc.lock() {
+                            *lock = Some(final_color);
                         }
                     }
                 }
 
-                std::thread::sleep(std::time::Duration::from_millis(160));
+                std::thread::park_timeout(std::time::Duration::from_millis(160));
             }
         });
 
@@ -552,11 +622,11 @@ impl AmbientCaptureService {
     }
 
     pub fn stop(&mut self) {
-        if self.running.load(Ordering::Relaxed) {
-            self.running.store(false, Ordering::Relaxed);
-            if let Some(h) = self.thread_handle.take() {
-                let _ = h.join();
-            }
+        self.running.store(false, Ordering::Relaxed);
+        self.capture.terminate();
+        if let Some(h) = self.thread_handle.take() {
+            h.thread().unpark();
+            let _ = h.join();
         }
     }
 
@@ -738,6 +808,7 @@ pub struct AppState<B: Backend> {
     pub color_cycle_progress: f32,
     pub is_full_charge_active: bool,
     pub last_theme_mtime: Option<std::time::SystemTime>,
+    effect_theme_cache: Option<(Instant, RgbColor)>,
     pub last_ac_online: Option<bool>,
     pub has_multizone_rgb: bool,
     pub has_slash_led: bool,
@@ -747,27 +818,56 @@ pub struct AppState<B: Backend> {
 
 impl<B: Backend> AppState<B> {
     pub async fn new(backend: B) -> anyhow::Result<Self> {
-        let platform_profile = backend.get_platform_profile().await.unwrap_or(PlatformProfile::Balanced);
-        let profile_choices = backend.get_platform_profile_choices().await.unwrap_or_else(|_| vec![
-            PlatformProfile::Quiet,
-            PlatformProfile::Balanced,
-            PlatformProfile::Performance,
-        ]);
-        let profile_ac = backend.get_profile_ac().await.unwrap_or(PlatformProfile::Performance);
-        let profile_battery = backend.get_profile_battery().await.unwrap_or(PlatformProfile::Quiet);
+        let platform_profile = backend
+            .get_platform_profile()
+            .await
+            .unwrap_or(PlatformProfile::Balanced);
+        let profile_choices = backend
+            .get_platform_profile_choices()
+            .await
+            .unwrap_or_else(|_| {
+                vec![
+                    PlatformProfile::Quiet,
+                    PlatformProfile::Balanced,
+                    PlatformProfile::Performance,
+                ]
+            });
+        let profile_ac = backend
+            .get_profile_ac()
+            .await
+            .unwrap_or(PlatformProfile::Performance);
+        let profile_battery = backend
+            .get_profile_battery()
+            .await
+            .unwrap_or(PlatformProfile::Quiet);
         let auto_ac = backend.get_auto_ac().await.unwrap_or(true);
         let auto_battery = backend.get_auto_battery().await.unwrap_or(true);
         let charge_limit = backend.get_charge_limit().await.unwrap_or(60);
         let linked_epp = backend.get_linked_epp().await.unwrap_or(true);
-        let disable_powerd_battery = backend.get_disable_nvidia_powerd_battery().await.unwrap_or(true);
+        let disable_powerd_battery = backend
+            .get_disable_nvidia_powerd_battery()
+            .await
+            .unwrap_or(true);
 
         let gpu_mode = backend.get_gpu_mode().await.unwrap_or(GpuMode::Unknown);
-        let gpu_supported = backend.get_gpu_supported().await.unwrap_or_else(|_| vec![gpu_mode]);
-        let gpu_power = backend.get_gpu_power().await.unwrap_or(GpuPowerState::Unknown);
+        let gpu_supported = backend
+            .get_gpu_supported()
+            .await
+            .unwrap_or_else(|_| vec![gpu_mode]);
+        let gpu_power = backend
+            .get_gpu_power()
+            .await
+            .unwrap_or(GpuPowerState::Unknown);
         let gpu_pending_mode = backend.get_gpu_pending_mode().await.unwrap_or(gpu_mode);
-        let gpu_pending_action = backend.get_gpu_pending_action().await.unwrap_or(PendingUserAction::Nothing);
+        let gpu_pending_action = backend
+            .get_gpu_pending_action()
+            .await
+            .unwrap_or(PendingUserAction::Nothing);
 
-        let fan_curves = backend.get_fan_curves(platform_profile).await.unwrap_or_default();
+        let fan_curves = backend
+            .get_fan_curves(platform_profile)
+            .await
+            .unwrap_or_default();
         let last_known_good_curve = fan_curves.first().cloned();
 
         let aura_brightness = backend.get_aura_brightness().await.unwrap_or(0);
@@ -799,12 +899,18 @@ impl<B: Backend> AppState<B> {
             gpu_temp_history.push_back(g as u64);
         }
 
-        let gpu_selected_idx = gpu_supported.iter().position(|m| *m == gpu_mode).unwrap_or(0);
+        let gpu_selected_idx = gpu_supported
+            .iter()
+            .position(|m| *m == gpu_mode)
+            .unwrap_or(0);
 
         let has_multizone_rgb = backend.get_multizone_supported().await.unwrap_or(false);
         let has_slash_led = backend.get_slash_supported().await.unwrap_or(false);
         let slash_mode = if has_slash_led {
-            backend.get_slash_mode().await.unwrap_or_else(|_| "Static".to_string())
+            backend
+                .get_slash_mode()
+                .await
+                .unwrap_or_else(|_| "Static".to_string())
         } else {
             "Static".to_string()
         };
@@ -815,11 +921,12 @@ impl<B: Backend> AppState<B> {
         };
         let last_ac_online = Some(crate::backend::real::is_ac_online());
 
-        let init_col = if aura_data.color1.r != 0 || aura_data.color1.g != 0 || aura_data.color1.b != 0 {
-            aura_data.color1
-        } else {
-            RgbColor::new(255, 0, 0)
-        };
+        let init_col =
+            if aura_data.color1.r != 0 || aura_data.color1.g != 0 || aura_data.color1.b != 0 {
+                aura_data.color1
+            } else {
+                RgbColor::new(255, 0, 0)
+            };
         let (init_h, init_s, init_v) = init_col.to_hsv();
 
         Ok(Self {
@@ -912,6 +1019,7 @@ impl<B: Backend> AppState<B> {
             color_cycle_progress: 0.0,
             is_full_charge_active: false,
             last_theme_mtime: None,
+            effect_theme_cache: None,
             last_ac_online,
             has_multizone_rgb,
             has_slash_led,
@@ -954,73 +1062,80 @@ impl<B: Backend> AppState<B> {
     pub fn get_active_hint(&self) -> String {
         match self.current_tab {
             ActiveTab::Dashboard => {
-                "Platform profiles balance CPU/GPU wattage, acoustic limits, and battery life.".to_string()
+                "Platform profiles balance CPU/GPU wattage, acoustic limits, and battery life."
+                    .to_string()
             }
-            ActiveTab::Power => {
-                match self.power_selected_field {
-                    0 => "Sets system performance, thermal thresholds, and fan curves.".to_string(),
-                    1 => "Applies when the charger is connected or removed.".to_string(),
-                    2 => "Applies when the charger is connected or removed.".to_string(),
-                    3 => if self.charge_limit == 100 {
+            ActiveTab::Power => match self.power_selected_field {
+                0 => "Sets system performance, thermal thresholds, and fan curves.".to_string(),
+                1 => "Applies when the charger is connected or removed.".to_string(),
+                2 => "Applies when the charger is connected or removed.".to_string(),
+                3 => {
+                    if self.charge_limit == 100 {
                         "Warning: 100% maximum charge accelerates battery wear.".to_string()
                     } else {
-                        "80% or lower extends battery lifespan by reducing cell degradation.".to_string()
-                    },
-                    4 => if self.is_full_charge_active {
+                        "80% or lower extends battery lifespan by reducing cell degradation."
+                            .to_string()
+                    }
+                }
+                4 => {
+                    if self.is_full_charge_active {
                         "Active, ends when unplugged.".to_string()
                     } else {
-                        "Temporarily charge to 100% for travel; resets automatically on disconnect.".to_string()
-                    },
-                    _ => String::new(),
+                        "Temporarily charge to 100% for travel; resets automatically on disconnect."
+                            .to_string()
+                    }
                 }
-            }
+                _ => String::new(),
+            },
             ActiveTab::FanCurves => {
                 if self.fan_selected_col == 0 {
-                    "j/k selects point, h/l adjusts speed, Space toggles temp/speed, w saves.".to_string()
+                    "j/k selects point, h/l adjusts speed, Space toggles temp/speed, w saves."
+                        .to_string()
                 } else {
-                    "j/k selects point, h/l adjusts temp, Space toggles temp/speed, w saves.".to_string()
+                    "j/k selects point, h/l adjusts temp, Space toggles temp/speed, w saves."
+                        .to_string()
                 }
             }
-            ActiveTab::Aura => {
-                match self.aura_selected_field {
-                    0 => "Adjusts keyboard LED backlight intensity (Off, Low, Med, High).".to_string(),
-                    1 => match crate::ui::aura::get_current_mode_index(self) {
-                        0 => "Single solid illumination across all keyboard zones.",
-                        1 => "Sine-wave brightness breathing illumination.",
-                        2 => "Hardware-timed spectrum wave traversing the keyboard matrix.",
-                        3 => "Periodic quick flash pulses.",
-                        4 => "Smooth continuous 360° spectrum sweep across the keyboard.",
-                        5 => "Sequential smooth crossfade transitions through 7 primary colors.",
-                        6 => "Organic fireplace flame simulation with shifting amber and red embers.",
-                        7 => "Smooth atmospheric drift between soft cyan, sky blue, and cloud white.",
-                        8 => "Synchronizes keyboard lighting to active desktop theme from colors.sh.",
-                        9 => "High-contrast blinking pulse.",
-                        10 => "Speech reactive illumination via internal laptop microphone.",
-                        11 => "Real-time system audio playback reactive pulse.",
-                        12 => "Multi-harmonic frequency spectrum lighting.",
-                        13 => "Wayland display ambient color sync via grim.",
-                        14 => "Thermal color gradient reflecting CPU and GPU temperatures.",
-                        15 => "Reflects active GPU operating mode in color.",
-                        16 => "Visual state-of-charge and charging indicator.",
-                        17 => "Visual workload percentage monitor.",
-                        _ => "Lighting mode.",
-                    }.to_string(),
-                    2 => "Primary keyboard backlight color. Press c for 24-bit picker, # to enter hex.".to_string(),
-                    3 => "Adjusts Red color channel (0..255).".to_string(),
-                    4 => "Adjusts Green color channel (0..255).".to_string(),
-                    5 => "Adjusts Blue color channel (0..255).".to_string(),
-                    6 => "Secondary breathing color.".to_string(),
-                    7 => "Animation speed (Low, Med, High).".to_string(),
-                    8 => "Animation traversal direction (Left, Right).".to_string(),
-                    9 => "Keep keyboard lit during system boot sequence.".to_string(),
-                    10 => "Keep keyboard lit while system is running.".to_string(),
-                    11 => "Keep keyboard lit during system suspend.".to_string(),
-                    12 => "Keep keyboard lit during system shutdown.".to_string(),
-                    13 => "Slash lighting animation mode for Zephyrus lid LED bar.".to_string(),
-                    14 => "Slash lighting intensity (Off, Low, Med, High).".to_string(),
-                    _ => String::new(),
+            ActiveTab::Aura => match self.aura_selected_field {
+                0 => "Adjusts keyboard LED backlight intensity (Off, Low, Med, High).".to_string(),
+                1 => match crate::ui::aura::get_current_mode_index(self) {
+                    0 => "Single solid illumination across all keyboard zones.",
+                    1 => "Sine-wave brightness breathing illumination.",
+                    2 => "Hardware-timed spectrum wave traversing the keyboard matrix.",
+                    3 => "Periodic quick flash pulses.",
+                    4 => "Smooth continuous 360° spectrum sweep across the keyboard.",
+                    5 => "Sequential smooth crossfade transitions through 7 primary colors.",
+                    6 => "Organic fireplace flame simulation with shifting amber and red embers.",
+                    7 => "Smooth atmospheric drift between soft cyan, sky blue, and cloud white.",
+                    8 => "Synchronizes keyboard lighting to active desktop theme from colors.sh.",
+                    9 => "High-contrast blinking pulse.",
+                    10 => "Speech reactive illumination via internal laptop microphone.",
+                    11 => "Real-time system audio playback reactive pulse.",
+                    12 => "Multi-harmonic frequency spectrum lighting.",
+                    13 => "Wayland display ambient color sync via grim.",
+                    14 => "Thermal color gradient reflecting CPU and GPU temperatures.",
+                    15 => "Reflects active GPU operating mode in color.",
+                    16 => "Visual state-of-charge and charging indicator.",
+                    17 => "Visual workload percentage monitor.",
+                    _ => "Lighting mode.",
                 }
-            }
+                .to_string(),
+                2 => "Primary keyboard backlight color. Press c for 24-bit picker, # to enter hex."
+                    .to_string(),
+                3 => "Adjusts Red color channel (0..255).".to_string(),
+                4 => "Adjusts Green color channel (0..255).".to_string(),
+                5 => "Adjusts Blue color channel (0..255).".to_string(),
+                6 => "Secondary breathing color.".to_string(),
+                7 => "Animation speed (Low, Med, High).".to_string(),
+                8 => "Animation traversal direction (Left, Right).".to_string(),
+                9 => "Keep keyboard lit during system boot sequence.".to_string(),
+                10 => "Keep keyboard lit while system is running.".to_string(),
+                11 => "Keep keyboard lit during system suspend.".to_string(),
+                12 => "Keep keyboard lit during system shutdown.".to_string(),
+                13 => "Slash lighting animation mode for Zephyrus lid LED bar.".to_string(),
+                14 => "Slash lighting intensity (Off, Low, Med, High).".to_string(),
+                _ => String::new(),
+            },
             ActiveTab::System => {
                 let has_auto_bright = self.sensors.screen_auto_brightness.is_some();
                 let export_row = if has_auto_bright { 2 } else { 1 };
@@ -1037,56 +1152,108 @@ impl<B: Backend> AppState<B> {
         }
     }
 
+    fn effect_theme_color(&mut self) -> RgbColor {
+        if let Some((at, color)) = self.effect_theme_cache {
+            if at.elapsed() < std::time::Duration::from_millis(250) {
+                return color;
+            }
+        }
+        let color = Theme::read_system_theme().1;
+        self.effect_theme_cache = Some((Instant::now(), color));
+        color
+    }
+
     pub fn check_and_reload_system_theme(&mut self) -> bool {
-        let Ok(home) = std::env::var("HOME") else { return false; };
+        let Ok(home) = std::env::var("HOME") else {
+            return false;
+        };
         let path = std::path::PathBuf::from(home).join(".local/state/theme/colors.sh");
-        let Ok(meta) = std::fs::metadata(&path) else { return false; };
-        let Ok(mtime) = meta.modified() else { return false; };
+        let Ok(meta) = std::fs::metadata(&path) else {
+            return false;
+        };
+        let Ok(mtime) = meta.modified() else {
+            return false;
+        };
 
         if self.last_theme_mtime != Some(mtime) {
             self.last_theme_mtime = Some(mtime);
             let (_name, theme_rgb) = Theme::read_system_theme();
+            self.effect_theme_cache = Some((Instant::now(), theme_rgb));
             self.theme.accent = ratatui::style::Color::Rgb(theme_rgb.r, theme_rgb.g, theme_rgb.b);
             return true;
         }
         false
     }
 
-    pub async fn check_and_apply_power_state_transition(&mut self) -> bool {
-        let current_ac = crate::backend::real::is_ac_online();
-        let mut changed = false;
-
-        if let Some(prev_ac) = self.last_ac_online {
-            if prev_ac != current_ac {
-                self.last_ac_online = Some(current_ac);
-                if current_ac {
-                    // Plugged in to AC adapter
-                    if self.auto_ac && self.platform_profile != self.profile_ac {
-                        let _ = self.backend.set_platform_profile(self.profile_ac).await;
-                        self.platform_profile = self.profile_ac;
-                        self.set_status(format!("Switched to {} profile (AC Power)", self.profile_ac.as_str()), false);
-                        changed = true;
-                    }
-                } else {
-                    // Running on battery
-                    if self.auto_battery && self.platform_profile != self.profile_battery {
-                        let _ = self.backend.set_platform_profile(self.profile_battery).await;
-                        self.platform_profile = self.profile_battery;
-                        self.set_status(format!("Switched to {} profile (Battery)", self.profile_battery.as_str()), false);
-                        changed = true;
-                    }
-                    // Auto-reset travel mode / full charge oneshot when unplugged
-                    if self.is_full_charge_active {
-                        self.is_full_charge_active = false;
-                        let _ = self.backend.set_charge_limit(self.charge_limit).await;
-                        changed = true;
-                    }
-                }
-            }
-        } else {
-            self.last_ac_online = Some(current_ac);
+    /// Change profile and reload its fan curves as a single UI state transition.
+    /// On a failed hardware write, retain staged edits and the previous profile.
+    pub async fn apply_platform_profile(&mut self, target: PlatformProfile) {
+        if let Err(e) = self.backend.set_platform_profile(target).await {
+            self.set_status(format!("Failed to switch profile: {e}"), true);
+            return;
         }
+        let had_edits = self.fan_curves != self.applied_fan_curves;
+        self.platform_profile = target;
+        self.last_known_good_curve = None;
+        match self.backend.get_fan_curves(target).await {
+            Ok(curves) => {
+                self.active_fan_idx = self.active_fan_idx.min(curves.len().saturating_sub(1));
+                self.applied_fan_curves = curves.clone();
+                self.fan_curves = curves;
+                let suffix = if had_edits {
+                    " (staged fan edits discarded)"
+                } else {
+                    ""
+                };
+                self.set_status(format!("Profile set to {}{suffix}", target.as_str()), false);
+            }
+            Err(e) => {
+                self.fan_curves.clear();
+                self.applied_fan_curves.clear();
+                self.active_fan_idx = 0;
+                self.set_status(
+                    format!(
+                        "Profile set to {}; fan curve reload failed: {e}",
+                        target.as_str()
+                    ),
+                    true,
+                );
+            }
+        }
+    }
 
+    pub async fn check_and_apply_power_state_transition(&mut self) -> bool {
+        self.apply_power_state_transition(crate::backend::real::is_ac_online())
+            .await
+    }
+
+    /// Input is explicit for deterministic tests; retain the configured AC policy.
+    pub async fn apply_power_state_transition(&mut self, current_ac: bool) -> bool {
+        let previous = self.last_ac_online.replace(current_ac);
+        if previous != Some(!current_ac) {
+            return false;
+        }
+        let target = if current_ac && self.auto_ac {
+            Some(self.profile_ac)
+        } else if !current_ac && self.auto_battery {
+            Some(self.profile_battery)
+        } else {
+            None
+        };
+        let mut changed = false;
+        if let Some(target) = target.filter(|target| *target != self.platform_profile) {
+            // Invalidate any pending fan write confirmation tied to the old profile.
+            self.confirm_modal = None;
+            self.apply_platform_profile(target).await;
+            changed = true;
+        }
+        if !current_ac && self.is_full_charge_active {
+            match self.backend.set_charge_limit(self.charge_limit).await {
+                Ok(()) => self.is_full_charge_active = false,
+                Err(e) => self.set_status(format!("Failed to restore charge limit: {e}"), true),
+            }
+            changed = true;
+        }
         changed
     }
 
@@ -1099,7 +1266,10 @@ impl<B: Backend> AppState<B> {
     }
 
     pub fn is_fan_curve_modified(&self) -> bool {
-        if let (Some(cur), Some(appl)) = (self.fan_curves.get(self.active_fan_idx), self.applied_fan_curves.get(self.active_fan_idx)) {
+        if let (Some(cur), Some(appl)) = (
+            self.fan_curves.get(self.active_fan_idx),
+            self.applied_fan_curves.get(self.active_fan_idx),
+        ) {
             cur != appl
         } else {
             false
@@ -1107,7 +1277,10 @@ impl<B: Backend> AppState<B> {
     }
 
     pub fn active_point_is_modified(&self, idx: usize) -> bool {
-        if let (Some(cur), Some(appl)) = (self.fan_curves.get(self.active_fan_idx), self.applied_fan_curves.get(self.active_fan_idx)) {
+        if let (Some(cur), Some(appl)) = (
+            self.fan_curves.get(self.active_fan_idx),
+            self.applied_fan_curves.get(self.active_fan_idx),
+        ) {
             if let (Some(p_cur), Some(p_appl)) = (cur.points.get(idx), appl.points.get(idx)) {
                 return p_cur != p_appl;
             }
@@ -1206,18 +1379,47 @@ impl<B: Backend> AppState<B> {
         }
 
         let segments = [
-            HeatmapSegment { t_lo: 0,  t_hi: 30,  c_lo: (0, 0, 128),   c_hi: (0, 0, 255) },   // cool: dark -> blue
-            HeatmapSegment { t_lo: 30, t_hi: 60,  c_lo: (0, 0, 255),   c_hi: (255, 255, 0) }, // blue -> yellow
-            HeatmapSegment { t_lo: 60, t_hi: 80,  c_lo: (255, 255, 0), c_hi: (255, 128, 0) }, // yellow -> orange
-            HeatmapSegment { t_lo: 80, t_hi: 90,  c_lo: (255, 128, 0), c_hi: (255, 0, 0) },   // orange -> red
-            HeatmapSegment { t_lo: 90, t_hi: 120, c_lo: (255, 0, 0),   c_hi: (255, 0, 0) },   // red (max)
+            HeatmapSegment {
+                t_lo: 0,
+                t_hi: 30,
+                c_lo: (0, 0, 128),
+                c_hi: (0, 0, 255),
+            }, // cool: dark -> blue
+            HeatmapSegment {
+                t_lo: 30,
+                t_hi: 60,
+                c_lo: (0, 0, 255),
+                c_hi: (255, 255, 0),
+            }, // blue -> yellow
+            HeatmapSegment {
+                t_lo: 60,
+                t_hi: 80,
+                c_lo: (255, 255, 0),
+                c_hi: (255, 128, 0),
+            }, // yellow -> orange
+            HeatmapSegment {
+                t_lo: 80,
+                t_hi: 90,
+                c_lo: (255, 128, 0),
+                c_hi: (255, 0, 0),
+            }, // orange -> red
+            HeatmapSegment {
+                t_lo: 90,
+                t_hi: 120,
+                c_lo: (255, 0, 0),
+                c_hi: (255, 0, 0),
+            }, // red (max)
         ];
 
         for s in &segments {
             if temp <= s.t_hi || s.t_hi == 120 {
                 let t = temp.clamp(s.t_lo, s.t_hi);
                 let span = (s.t_hi - s.t_lo) as f32;
-                let frac = if span > 0.0 { (t - s.t_lo) as f32 / span } else { 0.0 };
+                let frac = if span > 0.0 {
+                    (t - s.t_lo) as f32 / span
+                } else {
+                    0.0
+                };
                 let lerp = |a: u8, b: u8| -> u8 {
                     (a as f32 + (b as f32 - a as f32) * frac).round() as u8
                 };
@@ -1234,34 +1436,34 @@ impl<B: Backend> AppState<B> {
     /// Map the supergfx GPU mode to a keyboard color.
     pub fn compute_gpu_mode_color(mode: GpuMode) -> RgbColor {
         match mode {
-            GpuMode::Integrated => RgbColor::new(0, 200, 0),       // green: iGPU only, power-saver
-            GpuMode::Hybrid     => RgbColor::new(200, 200, 0),     // yellow: PRIME offload ready
-            GpuMode::AsusMuxDgpu => RgbColor::new(255, 80, 0),     // orange-red: direct MUX dGPU
-            _                   => RgbColor::new(80, 80, 80),      // dim white: unknown
+            GpuMode::Integrated => RgbColor::new(0, 200, 0), // green: iGPU only, power-saver
+            GpuMode::Hybrid => RgbColor::new(200, 200, 0),   // yellow: PRIME offload ready
+            GpuMode::AsusMuxDgpu => RgbColor::new(255, 80, 0), // orange-red: direct MUX dGPU
+            _ => RgbColor::new(80, 80, 80),                  // dim white: unknown
         }
     }
 
     /// Map battery charge percentage and status string to a keyboard color.
     pub fn compute_battery_color(pct: Option<u8>, status: &str) -> RgbColor {
-        let charging = status.eq_ignore_ascii_case("charging")
-            || status.eq_ignore_ascii_case("full");
+        let charging =
+            status.eq_ignore_ascii_case("charging") || status.eq_ignore_ascii_case("full");
         match pct {
-            Some(_) if charging     => RgbColor::new(0, 220, 0),        // green: charging
-            Some(p) if p < 20       => RgbColor::new(220, 0, 0),        // red: critically low
-            Some(p) if p < 50       => RgbColor::new(220, 120, 0),      // orange: low
-            Some(_)                 => RgbColor::new(0, 180, 120),      // teal-green: comfortable
-            None                    => RgbColor::new(60, 60, 60),        // dim: no data
+            Some(_) if charging => RgbColor::new(0, 220, 0), // green: charging
+            Some(p) if p < 20 => RgbColor::new(220, 0, 0),   // red: critically low
+            Some(p) if p < 50 => RgbColor::new(220, 120, 0), // orange: low
+            Some(_) => RgbColor::new(0, 180, 120),           // teal-green: comfortable
+            None => RgbColor::new(60, 60, 60),               // dim: no data
         }
     }
 
     /// Map CPU usage percent to color.
     pub fn compute_cpu_load_color(usage_pct: Option<u8>) -> RgbColor {
         match usage_pct {
-            Some(u) if u < 30 => RgbColor::new(0, 220, 0),      // Green: cool idle/light (<30%)
-            Some(u) if u < 65 => RgbColor::new(220, 220, 0),    // Yellow: moderate (30-65%)
-            Some(u) if u < 85 => RgbColor::new(255, 120, 0),    // Orange: heavy (65-85%)
-            Some(_)           => RgbColor::new(255, 0, 0),      // Red: peak load (>85%)
-            None              => RgbColor::new(80, 80, 80),     // Dim: unknown
+            Some(u) if u < 30 => RgbColor::new(0, 220, 0), // Green: cool idle/light (<30%)
+            Some(u) if u < 65 => RgbColor::new(220, 220, 0), // Yellow: moderate (30-65%)
+            Some(u) if u < 85 => RgbColor::new(255, 120, 0), // Orange: heavy (65-85%)
+            Some(_) => RgbColor::new(255, 0, 0),           // Red: peak load (>85%)
+            None => RgbColor::new(80, 80, 80),             // Dim: unknown
         }
     }
 
@@ -1284,13 +1486,13 @@ impl<B: Backend> AppState<B> {
     /// Compute the next step for Color Cycle (7 primary colors) with smooth sinusoidal crossfade.
     pub fn compute_color_cycle_color(&mut self) -> RgbColor {
         const CYCLE_COLORS: [RgbColor; 7] = [
-            RgbColor::new(255, 0, 0),     // Red
-            RgbColor::new(255, 128, 0),   // Orange
-            RgbColor::new(255, 255, 0),   // Yellow
-            RgbColor::new(0, 255, 0),     // Green
-            RgbColor::new(0, 255, 255),   // Cyan
-            RgbColor::new(0, 0, 255),     // Blue
-            RgbColor::new(255, 0, 255),   // Magenta
+            RgbColor::new(255, 0, 0),   // Red
+            RgbColor::new(255, 128, 0), // Orange
+            RgbColor::new(255, 255, 0), // Yellow
+            RgbColor::new(0, 255, 0),   // Green
+            RgbColor::new(0, 255, 255), // Cyan
+            RgbColor::new(0, 0, 255),   // Blue
+            RgbColor::new(255, 0, 255), // Magenta
         ];
 
         let step = match self.aura_data.speed.to_ascii_lowercase().as_str() {
@@ -1325,9 +1527,15 @@ impl<B: Backend> AppState<B> {
     /// Compute warm flickering fireplace ember color.
     pub fn compute_fire_flicker_color(&mut self) -> RgbColor {
         // LCG PRNG for organic flame variance
-        self.flicker_seed = self.flicker_seed.wrapping_mul(1103515245).wrapping_add(12345);
+        self.flicker_seed = self
+            .flicker_seed
+            .wrapping_mul(1103515245)
+            .wrapping_add(12345);
         let rand1 = ((self.flicker_seed >> 16) & 0xFF) as u8;
-        self.flicker_seed = self.flicker_seed.wrapping_mul(1103515245).wrapping_add(12345);
+        self.flicker_seed = self
+            .flicker_seed
+            .wrapping_mul(1103515245)
+            .wrapping_add(12345);
         let rand2 = ((self.flicker_seed >> 16) & 0xFF) as u8;
 
         let r = 220 + (rand1 % 36);
@@ -1348,7 +1556,7 @@ impl<B: Backend> AppState<B> {
                     && self.aura_data.color1.g == 0
                     && self.aura_data.color1.b == 0)
             {
-                crate::ui::theme::Theme::read_system_theme().1
+                self.effect_theme_color()
             } else {
                 self.aura_data.color1
             }
@@ -1383,7 +1591,7 @@ impl<B: Backend> AppState<B> {
     /// Theme Sync: Dynamically synchronizes keyboard lighting to the active desktop theme
     /// from ~/.local/state/theme/colors.sh with a subtle breathing pulsation.
     pub fn compute_theme_sync_color(&mut self) -> RgbColor {
-        let (_, base_col) = crate::ui::theme::Theme::read_system_theme();
+        let base_col = self.effect_theme_color();
         self.theme_sync_phase = (self.theme_sync_phase + 0.08) % (2.0 * std::f32::consts::PI);
         let intensity = 0.85 + 0.15 * ((self.theme_sync_phase.sin() + 1.0) * 0.5);
         RgbColor::new(
@@ -1397,8 +1605,12 @@ impl<B: Backend> AppState<B> {
     /// Priority: Defaults to active system desktop theme color; overridden by user-specified custom color.
     /// At brightness 1 (Low), pulses between 0 (off) and 1 (lit) on speech sound.
     pub fn compute_voice_pulse_color(&mut self) -> RgbColor {
-        self.audio_service.set_voice_sensitivity(self.voice_sensitivity);
-        if !self.audio_service.is_mic_capturing() {
+        self.audio_service
+            .set_voice_sensitivity(self.voice_sensitivity);
+        if self.backend.allows_live_capture()
+            && !self.audio_service.is_mic_capturing()
+            && self.audio_service.can_start_capture(false)
+        {
             let mic_source = AudioCaptureService::find_preferred_mic_source();
             self.audio_service.start(&mic_source);
         }
@@ -1414,7 +1626,7 @@ impl<B: Backend> AppState<B> {
                 && self.aura_data.color1.g == 0
                 && self.aura_data.color1.b == 0)
         {
-            crate::ui::theme::Theme::read_system_theme().1
+            self.effect_theme_color()
         } else {
             self.aura_data.color1
         };
@@ -1444,7 +1656,10 @@ impl<B: Backend> AppState<B> {
     /// Supports "Spectrum Cycle" preset where hues dynamically shift to beat rhythms like Cava.
     /// At brightness 1 (Low), pulses between 0 (off) and 1 (lit) on beat drops.
     pub fn compute_audio_pulse_color(&mut self) -> RgbColor {
-        if !self.audio_service.is_monitoring() {
+        if self.backend.allows_live_capture()
+            && !self.audio_service.is_monitoring()
+            && self.audio_service.can_start_capture(true)
+        {
             let mon_source = AudioCaptureService::find_preferred_monitor_source();
             self.audio_service.start(&mon_source);
         }
@@ -1465,7 +1680,9 @@ impl<B: Backend> AppState<B> {
         let treble_f = treble as f32 / 100.0;
         let punch_f = punch as f32 / 100.0;
 
-        let combined_energy = (level_f * 0.30 + bass_f * 0.35 + mid_f * 0.25 + treble_f * 0.10 + punch_f * 0.35).clamp(0.0, 1.0);
+        let combined_energy =
+            (level_f * 0.30 + bass_f * 0.35 + mid_f * 0.25 + treble_f * 0.10 + punch_f * 0.35)
+                .clamp(0.0, 1.0);
 
         let (min_mult, max_mult) = match self.aura_brightness {
             1 => (0.00, 0.45),
@@ -1494,7 +1711,7 @@ impl<B: Backend> AppState<B> {
                     && self.aura_data.color1.g == 0
                     && self.aura_data.color1.b == 0)
             {
-                crate::ui::theme::Theme::read_system_theme().1
+                self.effect_theme_color()
             } else {
                 self.aura_data.color1
             };
@@ -1530,7 +1747,10 @@ impl<B: Backend> AppState<B> {
     /// Audio Wave: Dynamic multi-harmonic audio spectrum EQ via non-blocking worker.
     /// Analyzes low bass kicks, vocal/synth mids, and high treble transients to cascade colors musically.
     pub fn compute_audio_wave_color(&mut self) -> RgbColor {
-        if !self.audio_service.is_monitoring() {
+        if self.backend.allows_live_capture()
+            && !self.audio_service.is_monitoring()
+            && self.audio_service.can_start_capture(true)
+        {
             let mon_source = AudioCaptureService::find_preferred_monitor_source();
             self.audio_service.start(&mon_source);
         }
@@ -1546,8 +1766,13 @@ impl<B: Backend> AppState<B> {
         self.audio_punch = punch;
 
         let raw_level = level as f32;
-        let alpha_level = if raw_level > self.audio_level_smooth { 0.35 } else { 0.12 };
-        self.audio_level_smooth = self.audio_level_smooth * (1.0 - alpha_level) + raw_level * alpha_level;
+        let alpha_level = if raw_level > self.audio_level_smooth {
+            0.35
+        } else {
+            0.12
+        };
+        self.audio_level_smooth =
+            self.audio_level_smooth * (1.0 - alpha_level) + raw_level * alpha_level;
 
         let bass_w = bass as f32 / 100.0;
         let mid_w = mid as f32 / 100.0;
@@ -1570,20 +1795,33 @@ impl<B: Backend> AppState<B> {
             (12.0 + (1.0 - bass_w) * 15.0).rem_euclid(360.0)
         } else if (vx * vx + vy * vy) > 0.01 {
             let deg = vy.atan2(vx).to_degrees();
-            if deg >= 0.0 { deg } else { deg + 360.0 }
+            if deg >= 0.0 {
+                deg
+            } else {
+                deg + 360.0
+            }
         } else {
             180.0 // Default serene cyan
         };
 
         // Fast attack on drops and distinct frequency surges, smooth musical glide on transitions
-        let alpha_hue = if punch > 20 || bass_w > 0.60 || treble_w > 0.60 { 0.28 } else { 0.16 };
+        let alpha_hue = if punch > 20 || bass_w > 0.60 || treble_w > 0.60 {
+            0.28
+        } else {
+            0.16
+        };
         let diff = (target_hue - self.audio_wave_hue + 180.0).rem_euclid(360.0) - 180.0;
         self.audio_wave_hue = (self.audio_wave_hue + diff * alpha_hue).rem_euclid(360.0);
 
         let val = if self.aura_brightness == 1 && level == 0 {
             0.0
         } else {
-            let combined = (level_w * 0.35 + bass_w * 0.30 + mid_w * 0.25 + treble_w * 0.10 + (punch as f32 / 100.0) * 0.35).clamp(0.0, 1.0);
+            let combined = (level_w * 0.35
+                + bass_w * 0.30
+                + mid_w * 0.25
+                + treble_w * 0.10
+                + (punch as f32 / 100.0) * 0.35)
+                .clamp(0.0, 1.0);
             (20.0 + 80.0 * combined.powf(0.85)).clamp(15.0, 100.0)
         };
 
@@ -1595,7 +1833,9 @@ impl<B: Backend> AppState<B> {
     /// Ambient Light: Real-time screen ambient sync on Wayland (ported from G-Helper).
     /// Uses grim with crop "0,400 1920x770", saturation boost +0.3, and smooth factor 0.65.
     pub fn compute_ambient_color(&mut self) -> RgbColor {
-        self.ambient_service.start();
+        if self.backend.allows_live_capture() {
+            self.ambient_service.start();
+        }
         if let Some(col) = self.ambient_service.get_color() {
             self.last_ambient_color = Some(col);
             col
@@ -1611,8 +1851,13 @@ impl<B: Backend> AppState<B> {
     /// Screen captures provide the scene color hue and saturation,
     /// while audio playback levels modulate the brightness and energy rhythm.
     pub fn compute_ambient_audio_sync_color(&mut self) -> RgbColor {
-        self.ambient_service.start();
-        if !self.audio_service.is_monitoring() {
+        if self.backend.allows_live_capture() {
+            self.ambient_service.start();
+        }
+        if self.backend.allows_live_capture()
+            && !self.audio_service.is_monitoring()
+            && self.audio_service.can_start_capture(true)
+        {
             let mon_source = AudioCaptureService::find_preferred_monitor_source();
             self.audio_service.start(&mon_source);
         }
@@ -1697,18 +1942,12 @@ impl<B: Backend> AppState<B> {
             SoftwareEffect::Heatmap => {
                 Self::compute_heatmap_color(self.sensors.cpu_temp_c, self.sensors.gpu_temp_c)
             }
-            SoftwareEffect::GpuMode => {
-                Self::compute_gpu_mode_color(self.gpu_mode)
-            }
-            SoftwareEffect::BatteryStatus => {
-                Self::compute_battery_color(
-                    self.sensors.battery_charge_percent,
-                    &self.sensors.battery_status,
-                )
-            }
-            SoftwareEffect::CpuLoad => {
-                Self::compute_cpu_load_color(self.sensors.cpu_usage_percent)
-            }
+            SoftwareEffect::GpuMode => Self::compute_gpu_mode_color(self.gpu_mode),
+            SoftwareEffect::BatteryStatus => Self::compute_battery_color(
+                self.sensors.battery_charge_percent,
+                &self.sensors.battery_status,
+            ),
+            SoftwareEffect::CpuLoad => Self::compute_cpu_load_color(self.sensors.cpu_usage_percent),
             SoftwareEffect::None => return,
         };
 
@@ -1716,17 +1955,19 @@ impl<B: Backend> AppState<B> {
         if self.last_effect_color == Some(color) {
             return;
         }
-        self.last_effect_color = Some(color);
-
         // Ensure Static mode (0) is the active firmware mode so the color shows
         if self.aura_mode != 0 {
-            let _ = self.backend.set_aura_mode(0).await;
+            if self.backend.set_aura_mode(0).await.is_err() {
+                return;
+            }
             self.aura_mode = 0;
             self.aura_data.mode = 0;
         }
 
         // Write volatile frame color directly to hardware without mutating base color1
-        let _ = self.backend.write_volatile_rgb(color).await;
+        if self.backend.write_volatile_rgb(color).await.is_ok() {
+            self.last_effect_color = Some(color);
+        }
     }
 
     /// Toggle metrics logging to CSV file on/off.
@@ -1734,7 +1975,13 @@ impl<B: Backend> AppState<B> {
         if self.is_logging_metrics {
             self.is_logging_metrics = false;
             let count = self.metrics_logged_count;
-            self.set_status(format!("Metrics logging stopped ({count} records written to {})", self.metrics_log_path.display()), false);
+            self.set_status(
+                format!(
+                    "Metrics logging stopped ({count} records written to {})",
+                    self.metrics_log_path.display()
+                ),
+                false,
+            );
         } else {
             self.is_logging_metrics = true;
             self.metrics_logged_count = 0;
@@ -1742,7 +1989,9 @@ impl<B: Backend> AppState<B> {
                 let _ = std::fs::create_dir_all(parent);
             }
             let needs_header = !self.metrics_log_path.exists()
-                || std::fs::metadata(&self.metrics_log_path).map(|m| m.len() == 0).unwrap_or(true);
+                || std::fs::metadata(&self.metrics_log_path)
+                    .map(|m| m.len() == 0)
+                    .unwrap_or(true);
             if needs_header {
                 let header = "timestamp,cpu_model,cpu_temp_c,gpu_temp_c,cpu_usage_pct,cpu_freq_mhz,cpu_fan_rpm,gpu_fan_rpm,ram_used_mb,ram_total_mb,dgpu_status,dgpu_power_state,battery_pct,battery_w,battery_status\n";
                 let _ = std::fs::write(&self.metrics_log_path, header);
@@ -1781,18 +2030,58 @@ impl<B: Backend> AppState<B> {
         );
 
         let cpu_model_clean = self.sensors.cpu_model.replace(',', " ");
-        let cpu_temp = self.sensors.cpu_temp_c.map(|t| t.to_string()).unwrap_or_default();
-        let gpu_temp = self.sensors.gpu_temp_c.map(|t| t.to_string()).unwrap_or_default();
-        let cpu_usage = self.sensors.cpu_usage_percent.map(|u| u.to_string()).unwrap_or_default();
-        let cpu_freq = self.sensors.cpu_freq_mhz.map(|f| f.to_string()).unwrap_or_default();
-        let cpu_fan = self.sensors.cpu_fan_rpm.map(|r| r.to_string()).unwrap_or_default();
-        let gpu_fan = self.sensors.gpu_fan_rpm.map(|r| r.to_string()).unwrap_or_default();
-        let ram_used = self.sensors.ram_used_mb.map(|m| m.to_string()).unwrap_or_default();
-        let ram_total = self.sensors.ram_total_mb.map(|m| m.to_string()).unwrap_or_default();
+        let cpu_temp = self
+            .sensors
+            .cpu_temp_c
+            .map(|t| t.to_string())
+            .unwrap_or_default();
+        let gpu_temp = self
+            .sensors
+            .gpu_temp_c
+            .map(|t| t.to_string())
+            .unwrap_or_default();
+        let cpu_usage = self
+            .sensors
+            .cpu_usage_percent
+            .map(|u| u.to_string())
+            .unwrap_or_default();
+        let cpu_freq = self
+            .sensors
+            .cpu_freq_mhz
+            .map(|f| f.to_string())
+            .unwrap_or_default();
+        let cpu_fan = self
+            .sensors
+            .cpu_fan_rpm
+            .map(|r| r.to_string())
+            .unwrap_or_default();
+        let gpu_fan = self
+            .sensors
+            .gpu_fan_rpm
+            .map(|r| r.to_string())
+            .unwrap_or_default();
+        let ram_used = self
+            .sensors
+            .ram_used_mb
+            .map(|m| m.to_string())
+            .unwrap_or_default();
+        let ram_total = self
+            .sensors
+            .ram_total_mb
+            .map(|m| m.to_string())
+            .unwrap_or_default();
         let dgpu_status = self.sensors.dgpu_status.replace(',', " ");
         let dgpu_power = self.sensors.dgpu_power_state.replace(',', " ");
-        let bat_pct = self.sensors.battery_charge_percent.map(|b| b.to_string()).unwrap_or_default();
-        let bat_w = self.sensors.battery_power_w.map(|w| format!("{w:.2}")).unwrap_or_default();
+        let bat_pct = self
+            .sensors
+            .battery_charge_percent
+            .map(|b| b.to_string())
+            .unwrap_or_default();
+        let bat_w = self
+            .sensors
+            .battery_power_w
+            .map(|w| format!("{w:.2}"))
+            .unwrap_or_default();
         let bat_status = self.sensors.battery_status.replace(',', " ");
 
         let line = format!(
@@ -1802,5 +2091,76 @@ impl<B: Backend> AppState<B> {
         if file.write_all(line.as_bytes()).is_ok() {
             self.metrics_logged_count += 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod capture_worker_tests {
+    use super::*;
+    use std::{process::Command, time::Duration};
+
+    fn wait_for(mut predicate: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !predicate() {
+            assert!(
+                Instant::now() < deadline,
+                "capture worker did not reach expected state"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn audio_eof_stops_worker_and_clears_level() {
+        let mut worker = AudioCaptureService::new();
+        let mut command = Command::new("printf");
+        command.arg("short");
+        worker.start_with_command("fixture", command);
+        wait_for(|| !worker.is_mic_capturing());
+        assert_eq!(worker.get_mic_level(), 0);
+        assert!(
+            !worker.can_start_capture(false),
+            "failed source retry must be throttled"
+        );
+        worker.stop();
+        assert!(worker.thread_handle.is_none());
+    }
+
+    #[test]
+    fn audio_stop_terminates_blocked_capture() {
+        let mut worker = AudioCaptureService::new();
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        worker.start_with_command("fixture.monitor", command);
+        // Give the worker time to enter its blocking pipe read.
+        std::thread::sleep(Duration::from_millis(40));
+        let started = Instant::now();
+        worker.stop();
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(!worker.is_monitoring());
+    }
+
+    #[test]
+    fn ambient_frame_is_processed_and_worker_stops_promptly() {
+        let mut worker = AmbientCaptureService::new();
+        let mut command = Command::new("printf");
+        command.arg("P6\n2 1\n255\n\x64\x64\x64\x64\x64\x64");
+        worker.start_with_command(command);
+        wait_for(|| worker.get_color() == Some(RgbColor::new(100, 100, 100)));
+        let started = Instant::now();
+        worker.stop();
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn ambient_stop_terminates_blocked_capture() {
+        let mut worker = AmbientCaptureService::new();
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        worker.start_with_command(command);
+        std::thread::sleep(Duration::from_millis(40));
+        let started = Instant::now();
+        worker.stop();
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }

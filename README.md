@@ -43,7 +43,7 @@
 - **Audio Pulse & Wave:** Cava-style frequency spectrum visualizer directly across your keyboard backlight.
 - **Ambient Screen Sync:** Matches keyboard colors to your active desktop window or wallpaper via Wayland.
 - **Dynamic Desktop Theme Sync:** Smart palette detection synchronizes your keyboard with your active desktop theme and terminal accent colors.
-- **Background Daemon:** Keep software RGB effects running smoothly in the background even after exiting (`rogtui-close` / `rogtui --daemon`, <0.2% CPU).
+- **Background Daemon:** Keep software RGB effects running smoothly in the background even after exiting (`rogtui-close` / `rogtui --daemon`).
 - **Slash LED Controls:** Automatically detected on supported Zephyrus models.
 - **Interactive Color Picker:** 24-bit RGB/HSV color picker modal (`c`) and direct hex entry (`#`).
 
@@ -91,7 +91,7 @@ makepkg -si
 
 ### Build from Source
 
-Requires Rust 1.80+:
+Use a current stable Rust toolchain (release validated with Rust 1.100.1):
 
 ```bash
 git clone https://github.com/kmanisk/rogtui.git
@@ -129,7 +129,7 @@ install -Dm755 target/release/rogtui ~/.local/bin/rogtui
 
 ## Headless CLI Control & Window Manager Keybindings
 
-You do not need to open the TUI to control keyboard lighting, presets, or effects. `rogtui` provides high-speed standalone CLI subcommands that execute directly over D-Bus in under 15ms.
+You do not need to open the TUI to control keyboard lighting, presets, or effects. `rogtui` provides standalone CLI subcommands that execute directly over D-Bus.
 
 ### CLI Subcommands
 
@@ -146,8 +146,8 @@ You do not need to open the TUI to control keyboard lighting, presets, or effect
 
 ### Background Daemon & Live State Synchronization
 
-- **Autonomous Daemon Management:** If an active software effect (such as Audio Pulse, Audio Wave, Ambient Audio Sync, Rainbow Wave, or Thermal Heatmap) is selected, `rogtui` automatically manages the background daemon (`rogtui --daemon`, <0.2% CPU). When cycling back to a hardware effect (Static, Breathe, Rainbow), the daemon automatically yields and terminates.
-- **Bidirectional Live Synchronization:** If `rogtui` is currently running on your screen, triggering external keybindings or CLI subcommands immediately hot-reloads the active TUI in real-time within 50ms without restarting the app or dropping state.
+- **Autonomous Daemon Management:** If an active software effect (such as Audio Pulse, Audio Wave, Ambient Audio Sync, Rainbow Wave, or Thermal Heatmap) is selected, `rogtui` automatically manages the background daemon (`rogtui --daemon`). When cycling back to a hardware effect (Static, Breathe, Rainbow), the daemon automatically yields and terminates.
+- **Bidirectional Live Synchronization:** If `rogtui` is currently running on your screen, triggering external keybindings or CLI subcommands immediately hot-reloads the active TUI in real-time on the next polling tick (50 ms for active animated effects, 250 ms otherwise) without restarting the app or dropping state.
 
 ### Window Manager Keybinding Recipes
 
@@ -204,7 +204,7 @@ Software RGB animations, reactive microphone meters, and ambient screen sync can
 
 - **Launch background daemon:** `rogtui --daemon`
 - **Stop background daemon:** `rogtui-close` or `pkill -f "rogtui --daemon"`
-- **Resource overhead:** Consistently under 0.2% CPU and ~6 MiB RSS.
+- **Resource overhead:** Resource use depends on the selected effect and hardware; see the performance documentation.
 
 ---
 

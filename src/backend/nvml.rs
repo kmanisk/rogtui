@@ -104,7 +104,10 @@ impl NvmlReader {
                 if s.is_null() {
                     None
                 } else {
-                    Some(std::mem::transmute::<*mut c_void, unsafe extern "C" fn(NvmlDevice, *mut c_uint) -> NvmlReturn>(s))
+                    Some(std::mem::transmute::<
+                        *mut c_void,
+                        unsafe extern "C" fn(NvmlDevice, *mut c_uint) -> NvmlReturn,
+                    >(s))
                 }
             };
 
@@ -148,11 +151,12 @@ impl NvmlReader {
             }
 
             let mut temp_val: c_uint = 0;
-            let temp_opt = if (funcs.get_temp)(device, NVML_TEMPERATURE_GPU, &mut temp_val) == NVML_SUCCESS {
-                Some(temp_val as u32)
-            } else {
-                None
-            };
+            let temp_opt =
+                if (funcs.get_temp)(device, NVML_TEMPERATURE_GPU, &mut temp_val) == NVML_SUCCESS {
+                    Some(temp_val as u32)
+                } else {
+                    None
+                };
 
             let mut util_raw = NvmlUtilization { gpu: 0, memory: 0 };
             let util_opt = if (funcs.get_utilization)(device, &mut util_raw) == NVML_SUCCESS {

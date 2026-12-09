@@ -55,3 +55,18 @@ fn other_tabs_keep_their_previous_sensor_polling_policy() {
         }
     }
 }
+
+#[test]
+fn only_active_animated_effects_use_fast_ui_polling() {
+    use std::time::Duration;
+    use SoftwareEffect::*;
+    for effect in std::iter::once(None).chain(SoftwareEffect::all_custom().iter().copied()) {
+        assert_eq!(effect.ui_poll_interval(0), Duration::from_millis(250));
+        let expected = if matches!(effect, None | Heatmap | GpuMode | BatteryStatus | CpuLoad) {
+            250
+        } else {
+            50
+        };
+        assert_eq!(effect.ui_poll_interval(3), Duration::from_millis(expected));
+    }
+}

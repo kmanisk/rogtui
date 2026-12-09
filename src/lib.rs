@@ -4,3 +4,5 @@ pub mod daemon;
 pub mod handler;
 pub mod probe;
 pub mod ui;
+
+mod capture;

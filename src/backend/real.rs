@@ -2,8 +2,8 @@ use std::fs;
 use zbus::proxy;
 
 use crate::backend::types::{
-    ArmouryAttribute, AttributeKind, AuraModeData, AuraPowerState, FanCurve,
-    GpuMode, GpuPowerState, PendingUserAction, PlatformProfile, RgbColor, SensorData,
+    ArmouryAttribute, AttributeKind, AuraModeData, AuraPowerState, FanCurve, GpuMode,
+    GpuPowerState, PendingUserAction, PlatformProfile, RgbColor, SensorData,
 };
 
 #[proxy(
@@ -90,7 +90,12 @@ pub trait FanCurves {
 
     fn set_fan_curves_enabled(&self, profile: u32, enabled: bool) -> zbus::Result<()>;
 
-    fn set_profile_fan_curve_enabled(&self, profile: u32, fan: &str, enabled: bool) -> zbus::Result<()>;
+    fn set_profile_fan_curve_enabled(
+        &self,
+        profile: u32,
+        fan: &str,
+        enabled: bool,
+    ) -> zbus::Result<()>;
 
     fn set_curves_to_defaults(&self, profile: u32) -> zbus::Result<()>;
 }
@@ -324,7 +329,9 @@ impl super::Backend for RealBackend {
     }
 
     async fn set_profile_ac(&self, profile: PlatformProfile) -> anyhow::Result<()> {
-        self.platform.set_platform_profile_on_ac(profile.to_u32()).await?;
+        self.platform
+            .set_platform_profile_on_ac(profile.to_u32())
+            .await?;
         Ok(())
     }
 
@@ -334,7 +341,9 @@ impl super::Backend for RealBackend {
     }
 
     async fn set_profile_battery(&self, profile: PlatformProfile) -> anyhow::Result<()> {
-        self.platform.set_platform_profile_on_battery(profile.to_u32()).await?;
+        self.platform
+            .set_platform_profile_on_battery(profile.to_u32())
+            .await?;
         Ok(())
     }
 
@@ -343,7 +352,9 @@ impl super::Backend for RealBackend {
     }
 
     async fn set_auto_ac(&self, enabled: bool) -> anyhow::Result<()> {
-        self.platform.set_change_platform_profile_on_ac(enabled).await?;
+        self.platform
+            .set_change_platform_profile_on_ac(enabled)
+            .await?;
         Ok(())
     }
 
@@ -352,7 +363,9 @@ impl super::Backend for RealBackend {
     }
 
     async fn set_auto_battery(&self, enabled: bool) -> anyhow::Result<()> {
-        self.platform.set_change_platform_profile_on_battery(enabled).await?;
+        self.platform
+            .set_change_platform_profile_on_battery(enabled)
+            .await?;
         Ok(())
     }
 
@@ -361,7 +374,9 @@ impl super::Backend for RealBackend {
     }
 
     async fn set_charge_limit(&self, limit: u8) -> anyhow::Result<()> {
-        self.platform.set_charge_control_end_threshold(limit).await?;
+        self.platform
+            .set_charge_control_end_threshold(limit)
+            .await?;
         Ok(())
     }
 
@@ -375,7 +390,9 @@ impl super::Backend for RealBackend {
     }
 
     async fn set_linked_epp(&self, enabled: bool) -> anyhow::Result<()> {
-        self.platform.set_platform_profile_linked_epp(enabled).await?;
+        self.platform
+            .set_platform_profile_linked_epp(enabled)
+            .await?;
         Ok(())
     }
 
@@ -384,7 +401,9 @@ impl super::Backend for RealBackend {
     }
 
     async fn set_disable_nvidia_powerd_battery(&self, disable: bool) -> anyhow::Result<()> {
-        self.platform.set_disable_nvidia_powerd_on_battery(disable).await?;
+        self.platform
+            .set_disable_nvidia_powerd_on_battery(disable)
+            .await?;
         Ok(())
     }
 
@@ -392,27 +411,43 @@ impl super::Backend for RealBackend {
         let raw = self.fan_curves.fan_curve_data(profile.to_u32()).await?;
         let mut curves = Vec::new();
         for (name, pwms, temps, enabled) in raw {
-            let p_arr = [pwms.0, pwms.1, pwms.2, pwms.3, pwms.4, pwms.5, pwms.6, pwms.7];
-            let t_arr = [temps.0, temps.1, temps.2, temps.3, temps.4, temps.5, temps.6, temps.7];
+            let p_arr = [
+                pwms.0, pwms.1, pwms.2, pwms.3, pwms.4, pwms.5, pwms.6, pwms.7,
+            ];
+            let t_arr = [
+                temps.0, temps.1, temps.2, temps.3, temps.4, temps.5, temps.6, temps.7,
+            ];
             curves.push(FanCurve::new(name, t_arr, p_arr, enabled));
         }
         Ok(curves)
     }
 
-    async fn set_fan_curve(&self, profile: PlatformProfile, curve: &FanCurve) -> anyhow::Result<()> {
+    async fn set_fan_curve(
+        &self,
+        profile: PlatformProfile,
+        curve: &FanCurve,
+    ) -> anyhow::Result<()> {
         curve.validate().map_err(|e| anyhow::anyhow!(e))?;
         let raw = curve.to_dbus_raw();
         self.fan_curves.set_fan_curve(profile.to_u32(), raw).await?;
         Ok(())
     }
 
-    async fn set_fan_curves_enabled(&self, profile: PlatformProfile, enabled: bool) -> anyhow::Result<()> {
-        self.fan_curves.set_fan_curves_enabled(profile.to_u32(), enabled).await?;
+    async fn set_fan_curves_enabled(
+        &self,
+        profile: PlatformProfile,
+        enabled: bool,
+    ) -> anyhow::Result<()> {
+        self.fan_curves
+            .set_fan_curves_enabled(profile.to_u32(), enabled)
+            .await?;
         Ok(())
     }
 
     async fn set_curves_to_defaults(&self, profile: PlatformProfile) -> anyhow::Result<()> {
-        self.fan_curves.set_curves_to_defaults(profile.to_u32()).await?;
+        self.fan_curves
+            .set_curves_to_defaults(profile.to_u32())
+            .await?;
         Ok(())
     }
 
@@ -488,7 +523,13 @@ impl super::Backend for RealBackend {
     }
 
     async fn set_aura_power(&self, power: &AuraPowerState) -> anyhow::Result<()> {
-        let val: AuraPowerRaw = (vec![(1, power.boot, power.awake, power.sleep, power.shutdown)],);
+        let val: AuraPowerRaw = (vec![(
+            1,
+            power.boot,
+            power.awake,
+            power.sleep,
+            power.shutdown,
+        )],);
         self.aura.set_led_power(val).await?;
         Ok(())
     }
@@ -606,7 +647,10 @@ impl super::Backend for RealBackend {
             let possible_values = proxy.possible_values().await.unwrap_or_default();
             let scalar_increment = proxy.scalar_increment().await.unwrap_or(1);
 
-            let kind = if possible_values.len() == 2 && possible_values.contains(&0) && possible_values.contains(&1) {
+            let kind = if possible_values.len() == 2
+                && possible_values.contains(&0)
+                && possible_values.contains(&1)
+            {
                 AttributeKind::Toggle
             } else if !possible_values.is_empty() {
                 AttributeKind::Enum
@@ -709,7 +753,8 @@ impl super::Backend for RealBackend {
             fs::read_to_string("/sys/class/power_supply/BAT0/energy_full_design"),
         ) {
             if let (Ok(ef), Ok(ed)) = (efull.trim().parse::<u64>(), edesign.trim().parse::<u64>()) {
-                sensors.battery_health_percent = (ef * 100).checked_div(ed).map(|pct| pct.min(100) as u8);
+                sensors.battery_health_percent =
+                    (ef * 100).checked_div(ed).map(|pct| pct.min(100) as u8);
             }
         }
         if let Ok(cyc) = fs::read_to_string("/sys/class/power_supply/BAT0/cycle_count") {
@@ -717,7 +762,9 @@ impl super::Backend for RealBackend {
         }
 
         // CPU Package Power via intel-rapl energy_uj
-        if let Ok(e_str) = fs::read_to_string("/sys/class/powercap/intel-rapl/intel-rapl:0/energy_uj") {
+        if let Ok(e_str) =
+            fs::read_to_string("/sys/class/powercap/intel-rapl/intel-rapl:0/energy_uj")
+        {
             if let Ok(cur_uj) = e_str.trim().parse::<u64>() {
                 let now = std::time::Instant::now();
                 let mut prev_guard = self.rapl_prev_stat.lock().unwrap();
@@ -742,7 +789,11 @@ impl super::Backend for RealBackend {
                     let name_file = p.join("name");
                     if let Ok(name) = fs::read_to_string(&name_file) {
                         let name = name.trim();
-                        if name.contains("amdgpu") || name.contains("k10temp") || name.contains("zenpower") || name.contains("coretemp") {
+                        if name.contains("amdgpu")
+                            || name.contains("k10temp")
+                            || name.contains("zenpower")
+                            || name.contains("coretemp")
+                        {
                             if let Ok(pw) = fs::read_to_string(p.join("power1_input")) {
                                 if let Ok(u_w) = pw.trim().parse::<f32>() {
                                     sensors.cpu_power_w = Some(u_w / 1_000_000.0);
@@ -784,7 +835,9 @@ impl super::Backend for RealBackend {
                 }
             }
         }
-        sensors.cpu_freq_mhz = freq_sum.checked_div(freq_count).map(|khz| (khz / 1000) as u32);
+        sensors.cpu_freq_mhz = freq_sum
+            .checked_div(freq_count)
+            .map(|khz| (khz / 1000) as u32);
 
         // 4. CPU Usage % deltas from /proc/stat
         if let Ok(stat) = fs::read_to_string("/proc/stat") {
@@ -822,9 +875,17 @@ impl super::Backend for RealBackend {
             let mut avail_kb = 0u64;
             for line in meminfo.lines() {
                 if line.starts_with("MemTotal:") {
-                    total_kb = line.split_whitespace().nth(1).and_then(|v| v.parse().ok()).unwrap_or(0);
+                    total_kb = line
+                        .split_whitespace()
+                        .nth(1)
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0);
                 } else if line.starts_with("MemAvailable:") {
-                    avail_kb = line.split_whitespace().nth(1).and_then(|v| v.parse().ok()).unwrap_or(0);
+                    avail_kb = line
+                        .split_whitespace()
+                        .nth(1)
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0);
                 }
             }
             if total_kb > 0 {
@@ -874,11 +935,14 @@ impl super::Backend for RealBackend {
                 let p = entry.path();
                 let vendor_file = p.join("vendor");
                 let class_file = p.join("class");
-                if let (Ok(v), Ok(c)) = (fs::read_to_string(&vendor_file), fs::read_to_string(&class_file)) {
+                if let (Ok(v), Ok(c)) = (
+                    fs::read_to_string(&vendor_file),
+                    fs::read_to_string(&class_file),
+                ) {
                     if v.trim() == "0x10de" && c.trim().starts_with("0x03") {
                         dgpu_found = true;
-                        let runtime_status = fs::read_to_string(p.join("power/runtime_status"))
-                            .unwrap_or_default();
+                        let runtime_status =
+                            fs::read_to_string(p.join("power/runtime_status")).unwrap_or_default();
                         let status_clean = runtime_status.trim();
                         sensors.dgpu_power_state = status_clean.to_string();
 
@@ -890,7 +954,8 @@ impl super::Backend for RealBackend {
                             sensors.gpu_power_w = gpu_power;
                             match (gpu_temp, gpu_util, gpu_power) {
                                 (Some(t), Some(u), Some(p)) => {
-                                    sensors.dgpu_status = format!("Active ({t} C, {u}% util · {p:.0} W)");
+                                    sensors.dgpu_status =
+                                        format!("Active ({t} C, {u}% util · {p:.0} W)");
                                 }
                                 (Some(t), Some(u), None) => {
                                     sensors.dgpu_status = format!("Active ({t} C, {u}% util)");
@@ -986,7 +1051,9 @@ impl super::Backend for RealBackend {
     }
 
     async fn get_slash_brightness(&self) -> anyhow::Result<u32> {
-        if let Ok(b) = fs::read_to_string("/sys/devices/platform/asus-nb-wmi/leds/asus::slash/brightness") {
+        if let Ok(b) =
+            fs::read_to_string("/sys/devices/platform/asus-nb-wmi/leds/asus::slash/brightness")
+        {
             if let Ok(val) = b.trim().parse::<u32>() {
                 return Ok(val);
             }

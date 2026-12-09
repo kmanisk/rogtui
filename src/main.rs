@@ -1,6 +1,6 @@
-use rogtui::{app, backend, handler, ui};
-use rogtui::backend::Backend;
 use rogtui::backend::types::SoftwareEffect;
+use rogtui::backend::Backend;
+use rogtui::{app, backend, handler, ui};
 
 use std::env;
 use std::io::{self, stdout};
@@ -25,7 +25,9 @@ fn print_usage() {
     println!("Usage: rogtui [OPTIONS] [COMMAND]");
     println!();
     println!("Commands:");
-    println!("  probe-modes    Sweep keyboard RGB modes 0-12 interactively to audit physical presets");
+    println!(
+        "  probe-modes    Sweep keyboard RGB modes 0-12 interactively to audit physical presets"
+    );
     println!("  aura <action>  Control RGB lighting directly (ideal for WM/DE keybindings)");
     println!("      next-mode      Cycle to next RGB effect / mode");
     println!("      prev-mode      Cycle to previous RGB effect / mode");
@@ -80,7 +82,9 @@ async fn run_check() -> anyhow::Result<()> {
             if asusd_reply.is_ok() {
                 println!("  [OK] asusd: running (active)");
             } else {
-                println!("  [WARN] asusd: not detected on D-Bus (may need: sudo systemctl start asusd)");
+                println!(
+                    "  [WARN] asusd: not detected on D-Bus (may need: sudo systemctl start asusd)"
+                );
             }
 
             // Check supergfxd
@@ -157,7 +161,9 @@ async fn run_aura_cli(subargs: &[String]) -> anyhow::Result<()> {
         "next-mode" | "next-effect" | "next" => {
             rogtui::handler::cycle_aura_mode(&mut app, 1).await;
             if !is_ui_active {
-                if app.active_software_effect != rogtui::backend::types::SoftwareEffect::None && app.aura_brightness > 0 {
+                if app.active_software_effect != rogtui::backend::types::SoftwareEffect::None
+                    && app.aura_brightness > 0
+                {
                     rogtui::daemon::spawn_daemon_process();
                 } else {
                     let _ = rogtui::daemon::stop_daemon();
@@ -167,7 +173,9 @@ async fn run_aura_cli(subargs: &[String]) -> anyhow::Result<()> {
         "prev-mode" | "prev-effect" | "prev" => {
             rogtui::handler::cycle_aura_mode(&mut app, -1).await;
             if !is_ui_active {
-                if app.active_software_effect != rogtui::backend::types::SoftwareEffect::None && app.aura_brightness > 0 {
+                if app.active_software_effect != rogtui::backend::types::SoftwareEffect::None
+                    && app.aura_brightness > 0
+                {
                     rogtui::daemon::spawn_daemon_process();
                 } else {
                     let _ = rogtui::daemon::stop_daemon();
@@ -176,13 +184,19 @@ async fn run_aura_cli(subargs: &[String]) -> anyhow::Result<()> {
         }
         "next-preset" => {
             rogtui::handler::cycle_aura_preset(&mut app, 1).await;
-            if !is_ui_active && app.active_software_effect != rogtui::backend::types::SoftwareEffect::None && app.aura_brightness > 0 {
+            if !is_ui_active
+                && app.active_software_effect != rogtui::backend::types::SoftwareEffect::None
+                && app.aura_brightness > 0
+            {
                 rogtui::daemon::spawn_daemon_process();
             }
         }
         "prev-preset" => {
             rogtui::handler::cycle_aura_preset(&mut app, -1).await;
-            if !is_ui_active && app.active_software_effect != rogtui::backend::types::SoftwareEffect::None && app.aura_brightness > 0 {
+            if !is_ui_active
+                && app.active_software_effect != rogtui::backend::types::SoftwareEffect::None
+                && app.aura_brightness > 0
+            {
                 rogtui::daemon::spawn_daemon_process();
             }
         }
@@ -193,7 +207,8 @@ async fn run_aura_cli(subargs: &[String]) -> anyhow::Result<()> {
             if !is_ui_active {
                 if app.aura_brightness == 0 {
                     let _ = rogtui::daemon::stop_daemon();
-                } else if app.active_software_effect != rogtui::backend::types::SoftwareEffect::None {
+                } else if app.active_software_effect != rogtui::backend::types::SoftwareEffect::None
+                {
                     rogtui::daemon::spawn_daemon_process();
                 }
             }
@@ -212,7 +227,8 @@ async fn run_aura_cli(subargs: &[String]) -> anyhow::Result<()> {
             if !is_ui_active {
                 if app.aura_brightness == 0 {
                     let _ = rogtui::daemon::stop_daemon();
-                } else if app.active_software_effect != rogtui::backend::types::SoftwareEffect::None {
+                } else if app.active_software_effect != rogtui::backend::types::SoftwareEffect::None
+                {
                     rogtui::daemon::spawn_daemon_process();
                 }
             }
@@ -230,7 +246,9 @@ async fn run_aura_cli(subargs: &[String]) -> anyhow::Result<()> {
             let preset_name = rogtui::ui::aura::get_active_preset_name(app.aura_data.color1);
             let b_names = ["Off", "Low", "Med", "High"];
             let b_str = b_names[app.aura_brightness.clamp(0, 3) as usize];
-            println!("Aura Lighting: Mode = {mode_name} | Preset = {preset_name} | Brightness = {b_str}");
+            println!(
+                "Aura Lighting: Mode = {mode_name} | Preset = {preset_name} | Brightness = {b_str}"
+            );
             return Ok(());
         }
         other => {
@@ -251,7 +269,10 @@ fn main() -> anyhow::Result<()> {
         print_usage();
         return Ok(());
     }
-    if args.iter().any(|a| a == "-v" || a == "-V" || a == "--version") {
+    if args
+        .iter()
+        .any(|a| a == "-v" || a == "-V" || a == "--version")
+    {
         println!("rogtui v{}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
@@ -263,11 +284,16 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()?;
 
-    if args.iter().any(|a| a == "--close" || a == "-c" || a == "close") {
+    if args
+        .iter()
+        .any(|a| a == "--close" || a == "-c" || a == "close")
+    {
         let stopped = rogtui::daemon::stop_daemon().unwrap_or(false);
         rt.block_on(async {
             if let Ok(backend) = RealBackend::connect().await {
-                let _ = backend.write_volatile_rgb(rogtui::backend::types::RgbColor::new(0, 0, 0)).await;
+                let _ = backend
+                    .write_volatile_rgb(rogtui::backend::types::RgbColor::new(0, 0, 0))
+                    .await;
             }
         });
         if stopped {
@@ -310,13 +336,17 @@ fn main() -> anyhow::Result<()> {
             match RealBackend::connect().await {
                 Ok(backend) => run_app(backend, no_color).await,
                 Err(err) => {
-                    eprintln!("Error: Unable to connect to system DBus services (asusd / supergfxd):");
+                    eprintln!(
+                        "Error: Unable to connect to system DBus services (asusd / supergfxd):"
+                    );
                     eprintln!("  {err}");
                     eprintln!();
                     eprintln!("Troubleshooting:");
                     eprintln!("  1. Ensure asusd is active: sudo systemctl status asusd");
                     eprintln!("  2. Ensure supergfxd is active: sudo systemctl status supergfxd");
-                    eprintln!("  3. To test the interface without hardware daemons, pass: rogtui --mock");
+                    eprintln!(
+                        "  3. To test the interface without hardware daemons, pass: rogtui --mock"
+                    );
                     std::process::exit(1);
                 }
             }
@@ -324,41 +354,55 @@ fn main() -> anyhow::Result<()> {
     })
 }
 
+// Drop restores the terminal even if setup or app initialization returns an error.
+struct TerminalSession;
+impl Drop for TerminalSession {
+    fn drop(&mut self) {
+        let _ = disable_raw_mode();
+        let _ = execute!(stdout(), LeaveAlternateScreen, crossterm::cursor::Show);
+    }
+}
+
 async fn run_app<B: backend::Backend>(backend: B, no_color: bool) -> anyhow::Result<()> {
-    // Setup terminal
     enable_raw_mode()?;
+    let _session = TerminalSession;
     let mut out = stdout();
     execute!(out, EnterAlternateScreen, crossterm::cursor::Hide)?;
     let term_backend = CrosstermBackend::new(out);
     let mut terminal = Terminal::new(term_backend)?;
     terminal.clear()?;
 
-    let _ = rogtui::daemon::register_ui_process();
-
-    let res = app_loop(&mut terminal, backend, no_color).await;
-
-    rogtui::daemon::unregister_ui_process();
-
-    // Restore terminal safely
-    let _ = disable_raw_mode();
-    let _ = execute!(terminal.backend_mut(), LeaveAlternateScreen, crossterm::cursor::Show);
-    let _ = terminal.show_cursor();
-
-    res
+    let persistent = backend.persists_user_state();
+    if persistent {
+        let _ = rogtui::daemon::register_ui_process();
+    }
+    let result = app_loop(&mut terminal, backend, no_color).await;
+    if persistent {
+        rogtui::daemon::unregister_ui_process();
+        if let Ok(keep_effect) = &result {
+            if *keep_effect {
+                rogtui::daemon::spawn_daemon_process();
+            } else {
+                let _ = rogtui::daemon::stop_daemon();
+            }
+        }
+    }
+    result.map(|_| ())
 }
 
 async fn app_loop<B: backend::Backend>(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     backend: B,
     no_color: bool,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
+    let persistent = backend.persists_user_state();
     let mut app = AppState::new(backend).await?;
     if no_color {
         app.theme = Theme::monochrome();
     }
 
     // Restore persistent RGB effect and settings from saved state (whether daemon was running or not)
-    if let Some(state) = rogtui::daemon::load_state() {
+    if let Some(state) = persistent.then(rogtui::daemon::load_state).flatten() {
         app.active_software_effect = state.effect;
         app.aura_mode = state.aura_mode;
         if app.aura_brightness > 0 {
@@ -374,18 +418,20 @@ async fn app_loop<B: backend::Backend>(
             app.saved_software_effect = Some(app.active_software_effect);
         }
     }
-    if rogtui::daemon::is_daemon_running().is_some() {
+    if persistent && rogtui::daemon::is_daemon_running().is_some() {
         let _ = rogtui::daemon::stop_daemon();
     }
 
     let mut event_reader = EventStream::new();
-    let mut ticker = tokio::time::interval(Duration::from_millis(50));
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut next_tick = tokio::time::Instant::now();
 
-    let mut last_sensor_time = std::time::Instant::now() - Duration::from_secs(5);
+    // AppState already fetched the initial snapshot; don't immediately repeat it.
+    let mut last_sensor_time = std::time::Instant::now();
     let mut last_effect_time = std::time::Instant::now() - Duration::from_secs(5);
     let mut last_draw_time = std::time::Instant::now() - Duration::from_secs(5);
-    let mut last_known_state_mtime = rogtui::daemon::get_state_file_mtime();
+    let mut last_known_state_mtime = persistent
+        .then(rogtui::daemon::get_state_file_mtime)
+        .flatten();
 
     // Initial draw
     terminal.draw(|f| ui::render_ui(f, &app))?;
@@ -396,7 +442,11 @@ async fn app_loop<B: backend::Backend>(
                 match maybe_event {
                     Some(Ok(Event::Key(key))) => {
                         handler::handle_key_event(&mut app, key).await;
-                        last_known_state_mtime = rogtui::daemon::get_state_file_mtime();
+                        if persistent {
+                            last_known_state_mtime = rogtui::daemon::get_state_file_mtime();
+                        }
+                        // Selecting a fast effect must not wait for an idle deadline.
+                        next_tick = next_tick.min(tokio::time::Instant::now() + app.active_software_effect.ui_poll_interval(app.aura_brightness));
                         terminal.draw(|f| ui::render_ui(f, &app))?;
                         last_draw_time = std::time::Instant::now();
                     }
@@ -409,20 +459,20 @@ async fn app_loop<B: backend::Backend>(
                     _ => {}
                 }
             }
-            _ = ticker.tick() => {
+            _ = tokio::time::sleep_until(next_tick) => {
                 let now = std::time::Instant::now();
                 let had_expired = app.clear_expired_messages();
 
                 // Hot reload external state if modified by CLI shortcut or external tool
                 let mut did_sync_external_rgb = false;
-                if let Some(mtime) = rogtui::daemon::get_state_file_mtime() {
+                if let Some(mtime) = persistent.then(rogtui::daemon::get_state_file_mtime).flatten() {
                     let is_newer = match last_known_state_mtime {
                         Some(last) => mtime > last,
                         None => true,
                     };
                     if is_newer {
-                        last_known_state_mtime = Some(mtime);
                         if let Some(state) = rogtui::daemon::load_state() {
+                            last_known_state_mtime = Some(mtime);
                             let changed = app.active_software_effect != state.effect
                                 || app.aura_mode != state.aura_mode
                                 || app.aura_brightness != state.brightness
@@ -442,6 +492,9 @@ async fn app_loop<B: backend::Backend>(
                                 app.user_custom_color = state.color1 != rogtui::ui::aura::SENTINEL_DYNAMIC_THEME
                                     && state.color1 != rogtui::ui::aura::SENTINEL_SPECTRUM_CYCLE;
                                 app.last_effect_color = None;
+                                if app.active_software_effect == SoftwareEffect::None || app.aura_brightness == 0 {
+                                    app.apply_software_effect().await;
+                                }
 
                                 if rogtui::daemon::is_daemon_running().is_some() {
                                     let _ = rogtui::daemon::stop_daemon();
@@ -501,7 +554,7 @@ async fn app_loop<B: backend::Backend>(
                 };
 
                 let mut did_apply_effect = false;
-                if app.active_software_effect != SoftwareEffect::None && now.duration_since(last_effect_time) >= effect_interval {
+                if app.aura_brightness > 0 && app.active_software_effect != SoftwareEffect::None && now.duration_since(last_effect_time) >= effect_interval {
                     app.apply_software_effect().await;
                     last_effect_time = now;
                     did_apply_effect = true;
@@ -520,6 +573,7 @@ async fn app_loop<B: backend::Backend>(
                     terminal.draw(|f| ui::render_ui(f, &app))?;
                     last_draw_time = now;
                 }
+                next_tick = tokio::time::Instant::now() + app.active_software_effect.ui_poll_interval(app.aura_brightness);
             }
         }
     }
@@ -527,12 +581,6 @@ async fn app_loop<B: backend::Backend>(
     // Always persist state so next launch restores user's selected mode and colors
     let _ = rogtui::daemon::save_state(&app);
 
-    // If a software RGB effect was active and backlight is on, run headless daemon in background
-    if app.active_software_effect != SoftwareEffect::None && app.aura_brightness > 0 {
-        rogtui::daemon::spawn_daemon_process();
-    } else {
-        let _ = rogtui::daemon::stop_daemon();
-    }
-
-    Ok(())
+    // Workers are dropped before run_app hands off to a headless daemon.
+    Ok(app.active_software_effect != SoftwareEffect::None && app.aura_brightness > 0)
 }

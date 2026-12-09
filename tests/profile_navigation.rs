@@ -65,3 +65,21 @@ async fn every_profile_entry_point_protects_all_staged_fan_edits() {
         assert_eq!(app.fan_curves, app.applied_fan_curves);
     }
 }
+
+#[tokio::test]
+async fn ac_profile_transition_reloads_curves_and_cancels_stale_confirmation() {
+    use PlatformProfile::*;
+    let mut app = AppState::new(MockBackend::new()).await.unwrap();
+    app.last_ac_online = Some(true);
+    app.auto_battery = true;
+    app.profile_battery = Quiet;
+    app.fan_curves[1].points[0].pwm_percent += 1;
+    press(&mut app, KeyCode::Char('l')).await;
+    assert!(app.confirm_modal.is_some());
+    assert!(app.apply_power_state_transition(false).await);
+    assert_eq!(app.platform_profile, Quiet);
+    assert_eq!(app.backend.get_platform_profile().await.unwrap(), Quiet);
+    assert_eq!(app.fan_curves, app.applied_fan_curves);
+    assert!(app.confirm_modal.is_none());
+    assert!(!app.apply_power_state_transition(false).await);
+}

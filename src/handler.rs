@@ -7,7 +7,10 @@ use crate::backend::Backend;
 pub async fn handle_key_event<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
     // 1. If help overlay is visible, any escape/q/? closes it
     if app.show_help {
-        if matches!(key.code, KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('?')) {
+        if matches!(
+            key.code,
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('?')
+        ) {
             app.show_help = false;
         }
         return;
@@ -18,16 +21,21 @@ pub async fn handle_key_event<B: Backend>(app: &mut AppState<B>, key: KeyEvent) 
         match key.code {
             KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
                 match action {
-                    ConfirmAction::SwitchGpu(mode) => {
-                        match app.backend.set_gpu_mode(mode).await {
-                            Ok(act) => {
-                                app.gpu_pending_mode = mode;
-                                app.gpu_pending_action = act;
-                                app.set_status(format!("GPU mode switched to {}. Action: {}", mode.as_str(), act.as_str()), false);
-                            }
-                            Err(e) => app.set_status(format!("Failed to switch GPU mode: {e}"), true),
+                    ConfirmAction::SwitchGpu(mode) => match app.backend.set_gpu_mode(mode).await {
+                        Ok(act) => {
+                            app.gpu_pending_mode = mode;
+                            app.gpu_pending_action = act;
+                            app.set_status(
+                                format!(
+                                    "GPU mode switched to {}. Action: {}",
+                                    mode.as_str(),
+                                    act.as_str()
+                                ),
+                                false,
+                            );
                         }
-                    }
+                        Err(e) => app.set_status(format!("Failed to switch GPU mode: {e}"), true),
+                    },
                     ConfirmAction::ApplyFanCurve(profile, curve) => {
                         match app.backend.set_fan_curve(profile, &curve).await {
                             Ok(()) => {
@@ -37,7 +45,13 @@ pub async fn handle_key_event<B: Backend>(app: &mut AppState<B>, key: KeyEvent) 
                                     app.applied_fan_curves = new_curves.clone();
                                     app.fan_curves = new_curves;
                                 }
-                                app.set_status(format!("Fan curve applied to {} successfully", profile.as_str()), false);
+                                app.set_status(
+                                    format!(
+                                        "Fan curve applied to {} successfully",
+                                        profile.as_str()
+                                    ),
+                                    false,
+                                );
                             }
                             Err(e) => app.set_status(format!("Failed to apply curve: {e}"), true),
                         }
@@ -46,7 +60,10 @@ pub async fn handle_key_event<B: Backend>(app: &mut AppState<B>, key: KeyEvent) 
                         let mut success = true;
                         for fc in &curves {
                             if let Err(e) = app.backend.set_fan_curve(profile, fc).await {
-                                app.set_status(format!("Failed to apply {}: {e}", fc.fan_name), true);
+                                app.set_status(
+                                    format!("Failed to apply {}: {e}", fc.fan_name),
+                                    true,
+                                );
                                 success = false;
                                 break;
                             }
@@ -57,66 +74,99 @@ pub async fn handle_key_event<B: Backend>(app: &mut AppState<B>, key: KeyEvent) 
                                 app.applied_fan_curves = new_curves.clone();
                                 app.fan_curves = new_curves;
                             }
-                            app.set_status(format!("Fan curves applied to hardware for {}", profile.as_str()), false);
+                            app.set_status(
+                                format!("Fan curves applied to hardware for {}", profile.as_str()),
+                                false,
+                            );
                         }
                     }
                     ConfirmAction::ResetFanCurve(profile) => {
                         match app.backend.set_curves_to_defaults(profile).await {
                             Ok(()) => {
-                                let reloaded = app.backend.get_fan_curves(profile).await.unwrap_or_default();
+                                let reloaded = app
+                                    .backend
+                                    .get_fan_curves(profile)
+                                    .await
+                                    .unwrap_or_default();
                                 app.applied_fan_curves = reloaded.clone();
                                 app.fan_curves = reloaded;
-                                app.set_status(format!("Fan curves reset to defaults for {}", profile.as_str()), false);
+                                app.set_status(
+                                    format!(
+                                        "Fan curves reset to defaults for {}",
+                                        profile.as_str()
+                                    ),
+                                    false,
+                                );
                             }
                             Err(e) => app.set_status(format!("Failed to reset curves: {e}"), true),
                         }
                     }
                     ConfirmAction::DiscardFanChangesSwitchFan(target_idx) => {
-                        if let Some(appl) = app.applied_fan_curves.get(app.active_fan_idx).cloned() {
+                        if let Some(appl) = app.applied_fan_curves.get(app.active_fan_idx).cloned()
+                        {
                             if let Some(curr) = app.fan_curves.get_mut(app.active_fan_idx) {
                                 *curr = appl;
                             }
                         }
                         app.active_fan_idx = target_idx;
-                        let fan_name = app.fan_curves.get(target_idx).map(|c| c.fan_name.as_str()).unwrap_or("Fan");
+                        let fan_name = app
+                            .fan_curves
+                            .get(target_idx)
+                            .map(|c| c.fan_name.as_str())
+                            .unwrap_or("Fan");
                         app.set_status(format!("Switched to {fan_name} (edits discarded)"), false);
                     }
                     ConfirmAction::DiscardFanChangesSwitchProfile(target_profile) => {
                         apply_profile_change(app, target_profile).await;
                     }
-                    ConfirmAction::ApplyArmouryAttr { node_name, value, display_name } => {
-                        match app.backend.set_armoury_attribute(&node_name, value).await {
-                            Ok(()) => {
-                                if let Ok(attrs) = app.backend.get_armoury_attributes().await {
-                                    app.armoury_attributes = attrs;
-                                }
-                                app.set_status(format!("{display_name} updated successfully"), false);
+                    ConfirmAction::ApplyArmouryAttr {
+                        node_name,
+                        value,
+                        display_name,
+                    } => match app.backend.set_armoury_attribute(&node_name, value).await {
+                        Ok(()) => {
+                            if let Ok(attrs) = app.backend.get_armoury_attributes().await {
+                                app.armoury_attributes = attrs;
                             }
-                            Err(e) => app.set_status(format!("Failed to set {display_name}: {e}"), true),
+                            app.set_status(format!("{display_name} updated successfully"), false);
                         }
-                    }
-                    ConfirmAction::RestoreArmouryDefault { node_name, display_name } => {
-                        match app.backend.restore_armoury_default(&node_name).await {
-                            Ok(()) => {
-                                if let Ok(attrs) = app.backend.get_armoury_attributes().await {
-                                    app.armoury_attributes = attrs;
-                                }
-                                app.set_status(format!("Default restored for {display_name}"), false);
+                        Err(e) => {
+                            app.set_status(format!("Failed to set {display_name}: {e}"), true)
+                        }
+                    },
+                    ConfirmAction::RestoreArmouryDefault {
+                        node_name,
+                        display_name,
+                    } => match app.backend.restore_armoury_default(&node_name).await {
+                        Ok(()) => {
+                            if let Ok(attrs) = app.backend.get_armoury_attributes().await {
+                                app.armoury_attributes = attrs;
                             }
-                            Err(e) => app.set_status(format!("Failed to restore default for {display_name}: {e}"), true),
+                            app.set_status(format!("Default restored for {display_name}"), false);
                         }
-                    }
+                        Err(e) => app.set_status(
+                            format!("Failed to restore default for {display_name}: {e}"),
+                            true,
+                        ),
+                    },
                     ConfirmAction::SaveAuraFirmware => {
                         if app.aura_brightness == 0 {
                             let _ = app.backend.set_aura_brightness(0).await;
                             let _ = app.backend.set_aura_power(&app.aura_power).await;
-                            app.set_status("Backlight is Off (power states saved to firmware)", false);
-                        } else if let Err(e) = app.backend.set_aura_mode_data(&app.aura_data).await {
+                            app.set_status(
+                                "Backlight is Off (power states saved to firmware)",
+                                false,
+                            );
+                        } else if let Err(e) = app.backend.set_aura_mode_data(&app.aura_data).await
+                        {
                             app.set_status(format!("Error saving aura: {e}"), true);
                         } else {
                             let _ = app.backend.set_aura_brightness(app.aura_brightness).await;
                             let _ = app.backend.set_aura_power(&app.aura_power).await;
-                            app.set_status("Aura lighting and power state saved to firmware / BIOS", false);
+                            app.set_status(
+                                "Aura lighting and power state saved to firmware / BIOS",
+                                false,
+                            );
                         }
                     }
                 }
@@ -149,7 +199,9 @@ pub async fn handle_key_event<B: Backend>(app: &mut AppState<B>, key: KeyEvent) 
                         }
                         app.user_custom_color = true;
                         if app.aura_brightness > 0 {
-                            if app.aura_mode == 0 && app.active_software_effect == SoftwareEffect::None {
+                            if app.aura_mode == 0
+                                && app.active_software_effect == SoftwareEffect::None
+                            {
                                 let _ = app.backend.write_volatile_rgb(col).await;
                             } else if app.active_software_effect == SoftwareEffect::None {
                                 let _ = app.backend.set_aura_mode_data(&app.aura_data).await;
@@ -182,7 +234,15 @@ pub async fn handle_key_event<B: Backend>(app: &mut AppState<B>, key: KeyEvent) 
 
     // 2c. If advanced power modal is open, dismiss on Esc/Enter/a/q
     if app.show_advanced_power_modal {
-        if matches!(key.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('a') | KeyCode::Char('A') | KeyCode::Char('q') | KeyCode::Char(' ')) {
+        if matches!(
+            key.code,
+            KeyCode::Esc
+                | KeyCode::Enter
+                | KeyCode::Char('a')
+                | KeyCode::Char('A')
+                | KeyCode::Char('q')
+                | KeyCode::Char(' ')
+        ) {
             app.show_advanced_power_modal = false;
         }
         return;
@@ -212,9 +272,9 @@ pub async fn handle_key_event<B: Backend>(app: &mut AppState<B>, key: KeyEvent) 
             }
             KeyCode::Enter => {
                 let mut chosen = app.picker_current_color();
-                if chosen == crate::ui::aura::SENTINEL_DYNAMIC_THEME {
-                    chosen.b = chosen.b.saturating_add(1);
-                } else if chosen == crate::ui::aura::SENTINEL_SPECTRUM_CYCLE {
+                if chosen == crate::ui::aura::SENTINEL_DYNAMIC_THEME
+                    || chosen == crate::ui::aura::SENTINEL_SPECTRUM_CYCLE
+                {
                     chosen.b = chosen.b.saturating_add(1);
                 }
                 if app.picker_target_slot == 2 {
@@ -234,7 +294,14 @@ pub async fn handle_key_event<B: Backend>(app: &mut AppState<B>, key: KeyEvent) 
                     }
                 }
                 app.show_color_picker_modal = false;
-                app.set_status(format!("Applied {} to Slot {}", chosen.to_hex(), app.picker_target_slot), false);
+                app.set_status(
+                    format!(
+                        "Applied {} to Slot {}",
+                        chosen.to_hex(),
+                        app.picker_target_slot
+                    ),
+                    false,
+                );
             }
             KeyCode::Up | KeyCode::Char('k') => {
                 app.picker_slider_idx = (app.picker_slider_idx + 5) % 6;
@@ -287,11 +354,26 @@ pub async fn handle_key_event<B: Backend>(app: &mut AppState<B>, key: KeyEvent) 
             app.current_tab = app.current_tab.prev();
             return;
         }
-        KeyCode::Char('1') => { app.current_tab = ActiveTab::Dashboard; return; }
-        KeyCode::Char('2') => { app.current_tab = ActiveTab::Power; return; }
-        KeyCode::Char('3') => { app.current_tab = ActiveTab::FanCurves; return; }
-        KeyCode::Char('4') => { app.current_tab = ActiveTab::Aura; return; }
-        KeyCode::Char('5') => { app.current_tab = ActiveTab::System; return; }
+        KeyCode::Char('1') => {
+            app.current_tab = ActiveTab::Dashboard;
+            return;
+        }
+        KeyCode::Char('2') => {
+            app.current_tab = ActiveTab::Power;
+            return;
+        }
+        KeyCode::Char('3') => {
+            app.current_tab = ActiveTab::FanCurves;
+            return;
+        }
+        KeyCode::Char('4') => {
+            app.current_tab = ActiveTab::Aura;
+            return;
+        }
+        KeyCode::Char('5') => {
+            app.current_tab = ActiveTab::System;
+            return;
+        }
         KeyCode::Char('p') if app.current_tab != ActiveTab::Aura => {
             request_profile_change(app, 1).await;
             return;
@@ -324,7 +406,10 @@ async fn request_profile_change<B: Backend>(app: &mut AppState<B>, dir: i32) {
     let target = cycle_profile(app.platform_profile, dir);
     if app.fan_curves != app.applied_fan_curves {
         app.confirm_modal = Some((
-            format!("Discard unsaved fan curve edits and switch to {}?", target.as_str()),
+            format!(
+                "Discard unsaved fan curve edits and switch to {}?",
+                target.as_str()
+            ),
             ConfirmAction::DiscardFanChangesSwitchProfile(target),
         ));
     } else {
@@ -333,27 +418,7 @@ async fn request_profile_change<B: Backend>(app: &mut AppState<B>, dir: i32) {
 }
 
 async fn apply_profile_change<B: Backend>(app: &mut AppState<B>, target: PlatformProfile) {
-    if let Err(e) = app.backend.set_platform_profile(target).await {
-        app.set_status(format!("Failed to switch profile: {e}"), true);
-        return;
-    }
-    app.platform_profile = target;
-    app.last_known_good_curve = None;
-    match app.backend.get_fan_curves(target).await {
-        Ok(curves) => {
-            app.active_fan_idx = app.active_fan_idx.min(curves.len().saturating_sub(1));
-            app.applied_fan_curves = curves.clone();
-            app.fan_curves = curves;
-            app.set_status(format!("Profile set to {}", target.as_str()), false);
-        }
-        Err(e) => {
-            // Never allow curves belonging to the old profile to be applied to the new one.
-            app.fan_curves.clear();
-            app.applied_fan_curves.clear();
-            app.active_fan_idx = 0;
-            app.set_status(format!("Profile set to {}; fan curve reload failed: {e}", target.as_str()), true);
-        }
-    }
+    app.apply_platform_profile(target).await;
 }
 
 async fn handle_system<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
@@ -368,7 +433,12 @@ async fn handle_system<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
         KeyCode::Up | KeyCode::Char('k') => {
             app.system_selected_row = (app.system_selected_row + max_rows - 1) % max_rows;
         }
-        KeyCode::Left | KeyCode::Char('h') | KeyCode::Right | KeyCode::Char('l') | KeyCode::Enter | KeyCode::Char(' ') => {
+        KeyCode::Left
+        | KeyCode::Char('h')
+        | KeyCode::Right
+        | KeyCode::Char('l')
+        | KeyCode::Enter
+        | KeyCode::Char(' ') => {
             if app.system_selected_row == export_row {
                 export_system_report(app);
             } else {
@@ -388,17 +458,31 @@ async fn toggle_system_row<B: Backend>(app: &mut AppState<B>) {
         0 => {
             let cur = app.sensors.panel_overdrive.unwrap_or(true);
             let next_val = if cur { 0 } else { 1 };
-            if let Err(e) = app.backend.set_armoury_attribute("panel_overdrive", next_val).await {
+            if let Err(e) = app
+                .backend
+                .set_armoury_attribute("panel_overdrive", next_val)
+                .await
+            {
                 app.set_status(format!("Failed to toggle Panel Overdrive: {e}"), true);
             } else {
                 app.sensors.panel_overdrive = Some(next_val == 1);
-                app.set_status(format!("Panel Overdrive {}", if next_val == 1 { "enabled" } else { "disabled" }), false);
+                app.set_status(
+                    format!(
+                        "Panel Overdrive {}",
+                        if next_val == 1 { "enabled" } else { "disabled" }
+                    ),
+                    false,
+                );
             }
         }
         1 if has_auto_bright => {
             let cur = app.sensors.screen_auto_brightness.unwrap_or(false);
             let next_val = if cur { 0 } else { 1 };
-            if let Err(e) = app.backend.set_armoury_attribute("screen_auto_brightness", next_val).await {
+            if let Err(e) = app
+                .backend
+                .set_armoury_attribute("screen_auto_brightness", next_val)
+                .await
+            {
                 let msg = e.to_string();
                 if msg.contains("Input/output error") || msg.contains("os error 5") {
                     app.sensors.screen_auto_brightness = None;
@@ -409,7 +493,13 @@ async fn toggle_system_row<B: Backend>(app: &mut AppState<B>) {
                 }
             } else {
                 app.sensors.screen_auto_brightness = Some(next_val == 1);
-                app.set_status(format!("Auto-Brightness {}", if next_val == 1 { "enabled" } else { "disabled" }), false);
+                app.set_status(
+                    format!(
+                        "Auto-Brightness {}",
+                        if next_val == 1 { "enabled" } else { "disabled" }
+                    ),
+                    false,
+                );
             }
         }
         _ => {}
@@ -445,25 +535,75 @@ fn export_system_report<B: Backend>(app: &mut AppState<B>) {
     doc.push_str("# rogtui System Diagnostics & Hardware Capabilities Report\n\n");
     doc.push_str(&format!("- Date: {}\n", timestamp));
     doc.push_str(&format!("- Model: {}\n", crate::ui::system::detect_model()));
-    doc.push_str(&format!("- Processor: {}\n", crate::ui::system::detect_cpu()));
-    doc.push_str(&format!("- Graphics: {}\n", crate::ui::system::detect_gpu()));
+    doc.push_str(&format!(
+        "- Processor: {}\n",
+        crate::ui::system::detect_cpu()
+    ));
+    doc.push_str(&format!(
+        "- Graphics: {}\n",
+        crate::ui::system::detect_gpu()
+    ));
     doc.push_str(&format!("- Memory: {}\n", crate::ui::system::detect_ram()));
-    doc.push_str(&format!("- NVIDIA Driver: {}\n", crate::ui::system::detect_nvidia_driver()));
+    doc.push_str(&format!(
+        "- NVIDIA Driver: {}\n",
+        crate::ui::system::detect_nvidia_driver()
+    ));
     doc.push_str(&format!("- BIOS: {}\n", crate::ui::system::detect_bios()));
-    doc.push_str(&format!("- Kernel: {}\n", crate::ui::system::detect_kernel()));
-    doc.push_str(&format!("- Architecture: {}\n", crate::ui::system::detect_arch()));
-    doc.push_str(&format!("- Platform Driver: {}\n", crate::ui::system::detect_platform_driver()));
-    doc.push_str(&format!("- Session: {}\n", crate::ui::system::detect_session()));
-    doc.push_str(&format!("- Display: {}\n", crate::ui::system::detect_display()));
-    doc.push_str(&format!("- ROGTUI Version: {}\n\n", env!("CARGO_PKG_VERSION")));
+    doc.push_str(&format!(
+        "- Kernel: {}\n",
+        crate::ui::system::detect_kernel()
+    ));
+    doc.push_str(&format!(
+        "- Architecture: {}\n",
+        crate::ui::system::detect_arch()
+    ));
+    doc.push_str(&format!(
+        "- Platform Driver: {}\n",
+        crate::ui::system::detect_platform_driver()
+    ));
+    doc.push_str(&format!(
+        "- Session: {}\n",
+        crate::ui::system::detect_session()
+    ));
+    doc.push_str(&format!(
+        "- Display: {}\n",
+        crate::ui::system::detect_display()
+    ));
+    doc.push_str(&format!(
+        "- ROGTUI Version: {}\n\n",
+        env!("CARGO_PKG_VERSION")
+    ));
 
     doc.push_str("## Power & Platform\n\n");
-    doc.push_str(&format!("- Platform Profile: {}\n", app.platform_profile.as_str()));
-    doc.push_str(&format!("- Auto AC Profile: {}\n", if app.auto_ac { app.profile_ac.as_str() } else { "Off" }));
-    doc.push_str(&format!("- Auto Battery Profile: {}\n", if app.auto_battery { app.profile_battery.as_str() } else { "Off" }));
+    doc.push_str(&format!(
+        "- Platform Profile: {}\n",
+        app.platform_profile.as_str()
+    ));
+    doc.push_str(&format!(
+        "- Auto AC Profile: {}\n",
+        if app.auto_ac {
+            app.profile_ac.as_str()
+        } else {
+            "Off"
+        }
+    ));
+    doc.push_str(&format!(
+        "- Auto Battery Profile: {}\n",
+        if app.auto_battery {
+            app.profile_battery.as_str()
+        } else {
+            "Off"
+        }
+    ));
     doc.push_str(&format!("- Charge Limit: {}%\n", app.charge_limit));
-    doc.push_str(&format!("- Battery Status: {}\n", app.sensors.battery_status));
-    doc.push_str(&format!("- Battery Health: {}%\n", app.sensors.battery_health_percent.unwrap_or(98)));
+    doc.push_str(&format!(
+        "- Battery Status: {}\n",
+        app.sensors.battery_status
+    ));
+    doc.push_str(&format!(
+        "- Battery Health: {}%\n",
+        app.sensors.battery_health_percent.unwrap_or(98)
+    ));
     if let Some(cycles) = app.sensors.battery_cycle_count {
         doc.push_str(&format!("- Battery Cycle Count: {}\n", cycles));
     }
@@ -477,20 +617,37 @@ fn export_system_report<B: Backend>(app: &mut AppState<B>) {
 
     doc.push_str("\n## Fan Curves\n\n");
     for fc in &app.fan_curves {
-        doc.push_str(&format!("### {} Fan Curve (Enabled: {})\n", fc.fan_name, fc.enabled));
+        doc.push_str(&format!(
+            "### {} Fan Curve (Enabled: {})\n",
+            fc.fan_name, fc.enabled
+        ));
         for (i, pt) in fc.points.iter().enumerate() {
-            doc.push_str(&format!("  - Point {}: {}°C -> {}%\n", i + 1, pt.temp, pt.pwm_percent));
+            doc.push_str(&format!(
+                "  - Point {}: {}°C -> {}%\n",
+                i + 1,
+                pt.temp,
+                pt.pwm_percent
+            ));
         }
     }
 
     doc.push_str("\n## Aura RGB Lighting\n\n");
     doc.push_str(&format!("- Brightness: {}\n", app.aura_brightness));
     doc.push_str(&format!("- Mode: {}\n", app.aura_mode));
-    doc.push_str(&format!("- Primary Color: {}\n", app.aura_data.color1.to_hex()));
-    doc.push_str(&format!("- Secondary Color: {}\n", app.aura_data.color2.to_hex()));
+    doc.push_str(&format!(
+        "- Primary Color: {}\n",
+        app.aura_data.color1.to_hex()
+    ));
+    doc.push_str(&format!(
+        "- Secondary Color: {}\n",
+        app.aura_data.color2.to_hex()
+    ));
 
     match std::fs::write(&file_path, doc) {
-        Ok(_) => app.set_status(format!("Report saved to ~/.local/state/rogtui/{filename}"), false),
+        Ok(_) => app.set_status(
+            format!("Report saved to ~/.local/state/rogtui/{filename}"),
+            false,
+        ),
         Err(e) => app.set_status(format!("Failed to write report: {e}"), true),
     }
 }
@@ -522,8 +679,15 @@ async fn adjust_power_field<B: Backend>(app: &mut AppState<B>, dir: i32) {
             request_profile_change(app, dir).await;
         }
         1 => {
-            let options = [None, Some(PlatformProfile::Quiet), Some(PlatformProfile::Balanced), Some(PlatformProfile::Performance)];
-            let cur_idx = if !app.auto_ac { 0 } else {
+            let options = [
+                None,
+                Some(PlatformProfile::Quiet),
+                Some(PlatformProfile::Balanced),
+                Some(PlatformProfile::Performance),
+            ];
+            let cur_idx = if !app.auto_ac {
+                0
+            } else {
                 match app.profile_ac {
                     PlatformProfile::Quiet => 1,
                     PlatformProfile::Balanced => 2,
@@ -548,8 +712,15 @@ async fn adjust_power_field<B: Backend>(app: &mut AppState<B>, dir: i32) {
             }
         }
         2 => {
-            let options = [None, Some(PlatformProfile::Quiet), Some(PlatformProfile::Balanced), Some(PlatformProfile::Performance)];
-            let cur_idx = if !app.auto_battery { 0 } else {
+            let options = [
+                None,
+                Some(PlatformProfile::Quiet),
+                Some(PlatformProfile::Balanced),
+                Some(PlatformProfile::Performance),
+            ];
+            let cur_idx = if !app.auto_battery {
+                0
+            } else {
                 match app.profile_battery {
                     PlatformProfile::Quiet => 1,
                     PlatformProfile::Balanced => 2,
@@ -618,7 +789,11 @@ async fn handle_fancurve<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
 
         // Adjust active column value: h/l or Left/Right (horizontal value adjustment)
         KeyCode::Left | KeyCode::Char('h') => {
-            let delta = if key.modifiers.contains(KeyModifiers::ALT) { -5 } else { -1 };
+            let delta = if key.modifiers.contains(KeyModifiers::ALT) {
+                -5
+            } else {
+                -1
+            };
             if app.fan_selected_col == 0 {
                 adjust_fancurve_speed(app, delta);
             } else {
@@ -626,7 +801,11 @@ async fn handle_fancurve<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
             }
         }
         KeyCode::Right | KeyCode::Char('l') => {
-            let delta = if key.modifiers.contains(KeyModifiers::ALT) { 5 } else { 1 };
+            let delta = if key.modifiers.contains(KeyModifiers::ALT) {
+                5
+            } else {
+                1
+            };
             if app.fan_selected_col == 0 {
                 adjust_fancurve_speed(app, delta);
             } else {
@@ -637,27 +816,47 @@ async fn handle_fancurve<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
         // Toggle editing between Speed (%) and Temperature (°C)
         KeyCode::Char(' ') | KeyCode::Char('t') => {
             app.fan_selected_col = if app.fan_selected_col == 0 { 1 } else { 0 };
-            let col_name = if app.fan_selected_col == 0 { "Speed (%)" } else { "Temperature (°C)" };
+            let col_name = if app.fan_selected_col == 0 {
+                "Speed (%)"
+            } else {
+                "Temperature (°C)"
+            };
             app.set_status(format!("Editing {col_name}"), false);
         }
 
         // Direct temperature adjustment shortcuts: [ / ] or H / L
         KeyCode::Char('[') | KeyCode::Char('H') => {
-            let delta = if key.modifiers.contains(KeyModifiers::ALT) { -5 } else { -1 };
+            let delta = if key.modifiers.contains(KeyModifiers::ALT) {
+                -5
+            } else {
+                -1
+            };
             adjust_fancurve_temp(app, delta);
         }
         KeyCode::Char(']') | KeyCode::Char('L') => {
-            let delta = if key.modifiers.contains(KeyModifiers::ALT) { 5 } else { 1 };
+            let delta = if key.modifiers.contains(KeyModifiers::ALT) {
+                5
+            } else {
+                1
+            };
             adjust_fancurve_temp(app, delta);
         }
 
         // Direct speed adjustment shortcuts: - / +
         KeyCode::Char('-') => {
-            let delta = if key.modifiers.contains(KeyModifiers::ALT) { -5 } else { -1 };
+            let delta = if key.modifiers.contains(KeyModifiers::ALT) {
+                -5
+            } else {
+                -1
+            };
             adjust_fancurve_speed(app, delta);
         }
         KeyCode::Char('+') | KeyCode::Char('=') => {
-            let delta = if key.modifiers.contains(KeyModifiers::ALT) { 5 } else { 1 };
+            let delta = if key.modifiers.contains(KeyModifiers::ALT) {
+                5
+            } else {
+                1
+            };
             adjust_fancurve_speed(app, delta);
         }
 
@@ -666,7 +865,11 @@ async fn handle_fancurve<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
             if !app.fan_curves.is_empty() {
                 let next_idx = (app.active_fan_idx + 1) % app.fan_curves.len();
                 if app.is_fan_curve_modified() {
-                    let next_fan_name = app.fan_curves.get(next_idx).map(|c| c.fan_name.as_str()).unwrap_or("Fan");
+                    let next_fan_name = app
+                        .fan_curves
+                        .get(next_idx)
+                        .map(|c| c.fan_name.as_str())
+                        .unwrap_or("Fan");
                     app.confirm_modal = Some((
                         format!("Discard unsaved fan curve edits and switch to {next_fan_name}?"),
                         ConfirmAction::DiscardFanChangesSwitchFan(next_idx),
@@ -682,7 +885,10 @@ async fn handle_fancurve<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
             if let Some(curve) = app.fan_curves.get_mut(app.active_fan_idx) {
                 let new_v = !curve.enabled;
                 curve.enabled = new_v;
-                let _ = app.backend.set_fan_curves_enabled(app.platform_profile, new_v).await;
+                let _ = app
+                    .backend
+                    .set_fan_curves_enabled(app.platform_profile, new_v)
+                    .await;
                 app.set_status(format!("Custom curves enabled: {new_v}"), false);
             }
         }
@@ -705,7 +911,10 @@ async fn handle_fancurve<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
         // Reset to factory BIOS defaults (confirm)
         KeyCode::Char('r') => {
             app.confirm_modal = Some((
-                format!("Reset fan curves to factory BIOS defaults for {}?", app.platform_profile.as_str()),
+                format!(
+                    "Reset fan curves to factory BIOS defaults for {}?",
+                    app.platform_profile.as_str()
+                ),
                 ConfirmAction::ResetFanCurve(app.platform_profile),
             ));
         }
@@ -735,15 +944,26 @@ async fn handle_fancurve<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
             app.set_status(format!("Preset loaded: {preset_name}"), false);
         }
         KeyCode::Char('S') => {
-            let fan_label = app.fan_curves.get(app.active_fan_idx).map(|c| c.fan_name.as_str()).unwrap_or("Fan");
-            app.set_status(format!("Current curve saved as preset for {fan_label}"), false);
+            let fan_label = app
+                .fan_curves
+                .get(app.active_fan_idx)
+                .map(|c| c.fan_name.as_str())
+                .unwrap_or("Fan");
+            app.set_status(
+                format!("Current curve saved as preset for {fan_label}"),
+                false,
+            );
         }
 
         // Overlay other fan
         KeyCode::Char('o') => {
             app.show_other_fan_overlay = !app.show_other_fan_overlay;
             app.set_status(
-                if app.show_other_fan_overlay { "Comparison overlay: enabled" } else { "Comparison overlay: disabled" },
+                if app.show_other_fan_overlay {
+                    "Comparison overlay: enabled"
+                } else {
+                    "Comparison overlay: disabled"
+                },
                 false,
             );
         }
@@ -851,7 +1071,10 @@ async fn apply_fancurves<B: Backend>(app: &mut AppState<B>) {
         };
 
         app.confirm_modal = Some((
-            format!("Apply custom fan curve ({target}) to hardware EC for {}?", app.platform_profile.as_str()),
+            format!(
+                "Apply custom fan curve ({target}) to hardware EC for {}?",
+                app.platform_profile.as_str()
+            ),
             ConfirmAction::ApplyAllFanCurves(app.platform_profile, fans_to_apply),
         ));
     }
@@ -945,7 +1168,8 @@ async fn handle_aura<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
         }
         KeyCode::Char('w') => {
             app.confirm_modal = Some((
-                "Save Aura lighting and power configuration to hardware firmware / BIOS?".to_string(),
+                "Save Aura lighting and power configuration to hardware firmware / BIOS?"
+                    .to_string(),
                 ConfirmAction::SaveAuraFirmware,
             ));
         }
@@ -953,7 +1177,11 @@ async fn handle_aura<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
     }
 }
 
-async fn activate_software_mode<B: Backend>(app: &mut AppState<B>, effect: SoftwareEffect, status_msg: &str) {
+async fn activate_software_mode<B: Backend>(
+    app: &mut AppState<B>,
+    effect: SoftwareEffect,
+    status_msg: &str,
+) {
     app.active_software_effect = effect;
     app.last_effect_color = None;
     app.aura_mode = 0;
@@ -970,6 +1198,8 @@ pub async fn cycle_aura_brightness<B: Backend>(app: &mut AppState<B>, dir: i32) 
     app.aura_brightness = b;
     let _ = app.backend.set_aura_brightness(b).await;
     if b == 0 {
+        app.audio_service.stop();
+        app.ambient_service.stop();
         if (1..=8).contains(&app.aura_selected_field) {
             app.aura_selected_field = 0;
         }
@@ -1006,6 +1236,10 @@ pub async fn cycle_aura_mode<B: Backend>(app: &mut AppState<B>, dir: i32) {
     }
     let current_idx = crate::ui::aura::get_current_mode_index(app) as i32;
     let next_idx = ((current_idx + dir + 19) % 19) as usize;
+    if next_idx < 4 {
+        app.audio_service.stop();
+        app.ambient_service.stop();
+    }
     match next_idx {
         0 => {
             app.active_software_effect = SoftwareEffect::None;
@@ -1049,21 +1283,126 @@ pub async fn cycle_aura_mode<B: Backend>(app: &mut AppState<B>, dir: i32) {
             let _ = crate::daemon::save_state(app);
             app.set_status("Aura Mode: Pulse", false);
         }
-        4 => activate_software_mode(app, SoftwareEffect::RainbowWave, "Rainbow Wave active (360° spectrum sweep)").await,
-        5 => activate_software_mode(app, SoftwareEffect::ColorCycle, "Color Cycle active (7 primary colors)").await,
-        6 => activate_software_mode(app, SoftwareEffect::FireFlicker, "Fire Flicker active (fireplace embers)").await,
-        7 => activate_software_mode(app, SoftwareEffect::Clouds, "Clouds active (calm cyan & sky blue drift)").await,
-        8 => activate_software_mode(app, SoftwareEffect::ThemeSync, "Theme Sync active (desktop palette sync)").await,
-        9 => activate_software_mode(app, SoftwareEffect::Strobe, "Strobe / Flash active (pulsing pulse)").await,
-        10 => activate_software_mode(app, SoftwareEffect::VoicePulse, "Voice Pulse active (speech reactive via clean mic)").await,
-        11 => activate_software_mode(app, SoftwareEffect::AudioPulse, "Audio Pulse active (speaker output reactive)").await,
-        12 => activate_software_mode(app, SoftwareEffect::AudioWave, "Audio Wave active (frequency spectrum EQ)").await,
-        13 => activate_software_mode(app, SoftwareEffect::AmbientLight, "Ambient Screen Sync active (Wayland screen sync)").await,
-        14 => activate_software_mode(app, SoftwareEffect::AmbientAudioSync, "Ambient Audio Sync active (Screen color + Audio dynamics)").await,
-        15 => activate_software_mode(app, SoftwareEffect::Heatmap, "Heatmap active (CPU/GPU temp -> color)").await,
-        16 => activate_software_mode(app, SoftwareEffect::GpuMode, "GPU Mode active (GPU mode -> color)").await,
-        17 => activate_software_mode(app, SoftwareEffect::BatteryStatus, "Battery Status active (charge state -> color)").await,
-        18 => activate_software_mode(app, SoftwareEffect::CpuLoad, "CPU Load active (load % -> color)").await,
+        4 => {
+            activate_software_mode(
+                app,
+                SoftwareEffect::RainbowWave,
+                "Rainbow Wave active (360° spectrum sweep)",
+            )
+            .await
+        }
+        5 => {
+            activate_software_mode(
+                app,
+                SoftwareEffect::ColorCycle,
+                "Color Cycle active (7 primary colors)",
+            )
+            .await
+        }
+        6 => {
+            activate_software_mode(
+                app,
+                SoftwareEffect::FireFlicker,
+                "Fire Flicker active (fireplace embers)",
+            )
+            .await
+        }
+        7 => {
+            activate_software_mode(
+                app,
+                SoftwareEffect::Clouds,
+                "Clouds active (calm cyan & sky blue drift)",
+            )
+            .await
+        }
+        8 => {
+            activate_software_mode(
+                app,
+                SoftwareEffect::ThemeSync,
+                "Theme Sync active (desktop palette sync)",
+            )
+            .await
+        }
+        9 => {
+            activate_software_mode(
+                app,
+                SoftwareEffect::Strobe,
+                "Strobe / Flash active (pulsing pulse)",
+            )
+            .await
+        }
+        10 => {
+            activate_software_mode(
+                app,
+                SoftwareEffect::VoicePulse,
+                "Voice Pulse active (speech reactive via clean mic)",
+            )
+            .await
+        }
+        11 => {
+            activate_software_mode(
+                app,
+                SoftwareEffect::AudioPulse,
+                "Audio Pulse active (speaker output reactive)",
+            )
+            .await
+        }
+        12 => {
+            activate_software_mode(
+                app,
+                SoftwareEffect::AudioWave,
+                "Audio Wave active (frequency spectrum EQ)",
+            )
+            .await
+        }
+        13 => {
+            activate_software_mode(
+                app,
+                SoftwareEffect::AmbientLight,
+                "Ambient Screen Sync active (Wayland screen sync)",
+            )
+            .await
+        }
+        14 => {
+            activate_software_mode(
+                app,
+                SoftwareEffect::AmbientAudioSync,
+                "Ambient Audio Sync active (Screen color + Audio dynamics)",
+            )
+            .await
+        }
+        15 => {
+            activate_software_mode(
+                app,
+                SoftwareEffect::Heatmap,
+                "Heatmap active (CPU/GPU temp -> color)",
+            )
+            .await
+        }
+        16 => {
+            activate_software_mode(
+                app,
+                SoftwareEffect::GpuMode,
+                "GPU Mode active (GPU mode -> color)",
+            )
+            .await
+        }
+        17 => {
+            activate_software_mode(
+                app,
+                SoftwareEffect::BatteryStatus,
+                "Battery Status active (charge state -> color)",
+            )
+            .await
+        }
+        18 => {
+            activate_software_mode(
+                app,
+                SoftwareEffect::CpuLoad,
+                "CPU Load active (load % -> color)",
+            )
+            .await
+        }
         _ => {}
     }
 }
@@ -1073,7 +1412,10 @@ pub async fn cycle_aura_preset<B: Backend>(app: &mut AppState<B>, dir: i32) {
         return;
     }
     let presets = crate::ui::aura::get_presets_for_app(app);
-    let cur_pos = presets.iter().position(|(_, p)| *p == app.aura_data.color1).unwrap_or(0);
+    let cur_pos = presets
+        .iter()
+        .position(|(_, p)| *p == app.aura_data.color1)
+        .unwrap_or(0);
     let count = presets.len() as i32;
     let next_pos = ((cur_pos as i32 + dir + count) % count) as usize;
     app.aura_data.color1 = presets[next_pos].1;
@@ -1108,7 +1450,8 @@ async fn adjust_aura_field<B: Backend>(app: &mut AppState<B>, dir: i32) {
             app.user_custom_color = true;
             if app.aura_mode == 0 && app.aura_brightness > 0 {
                 let _ = app.backend.write_volatile_rgb(app.aura_data.color1).await;
-            } else if app.active_software_effect == SoftwareEffect::None && app.aura_brightness > 0 {
+            } else if app.active_software_effect == SoftwareEffect::None && app.aura_brightness > 0
+            {
                 let _ = app.backend.set_aura_mode_data(&app.aura_data).await;
             } else {
                 app.apply_software_effect().await;
@@ -1121,7 +1464,8 @@ async fn adjust_aura_field<B: Backend>(app: &mut AppState<B>, dir: i32) {
             app.user_custom_color = true;
             if app.aura_mode == 0 && app.aura_brightness > 0 {
                 let _ = app.backend.write_volatile_rgb(app.aura_data.color1).await;
-            } else if app.active_software_effect == SoftwareEffect::None && app.aura_brightness > 0 {
+            } else if app.active_software_effect == SoftwareEffect::None && app.aura_brightness > 0
+            {
                 let _ = app.backend.set_aura_mode_data(&app.aura_data).await;
             } else {
                 app.apply_software_effect().await;
@@ -1134,7 +1478,8 @@ async fn adjust_aura_field<B: Backend>(app: &mut AppState<B>, dir: i32) {
             app.user_custom_color = true;
             if app.aura_mode == 0 && app.aura_brightness > 0 {
                 let _ = app.backend.write_volatile_rgb(app.aura_data.color1).await;
-            } else if app.active_software_effect == SoftwareEffect::None && app.aura_brightness > 0 {
+            } else if app.active_software_effect == SoftwareEffect::None && app.aura_brightness > 0
+            {
                 let _ = app.backend.set_aura_mode_data(&app.aura_data).await;
             } else {
                 app.apply_software_effect().await;
@@ -1143,7 +1488,10 @@ async fn adjust_aura_field<B: Backend>(app: &mut AppState<B>, dir: i32) {
         }
         6 => {
             let presets = crate::ui::aura::get_static_color_presets();
-            let cur_pos = presets.iter().position(|(_, p)| *p == app.aura_data.color2).unwrap_or(0);
+            let cur_pos = presets
+                .iter()
+                .position(|(_, p)| *p == app.aura_data.color2)
+                .unwrap_or(0);
             let count = presets.len() as i32;
             let next_pos = ((cur_pos as i32 + dir + count) % count) as usize;
             app.aura_data.color2 = presets[next_pos].1;
@@ -1151,7 +1499,14 @@ async fn adjust_aura_field<B: Backend>(app: &mut AppState<B>, dir: i32) {
                 let _ = app.backend.set_aura_mode_data(&app.aura_data).await;
             }
             let preset_name = presets[next_pos].0;
-            app.set_status(format!("Secondary Preset applied: {} ({})", preset_name, app.aura_data.color2.to_hex()), false);
+            app.set_status(
+                format!(
+                    "Secondary Preset applied: {} ({})",
+                    preset_name,
+                    app.aura_data.color2.to_hex()
+                ),
+                false,
+            );
         }
         7 => {
             if app.active_software_effect == SoftwareEffect::VoicePulse {
@@ -1163,7 +1518,10 @@ async fn adjust_aura_field<B: Backend>(app: &mut AppState<B>, dir: i32) {
                 app.set_status(format!("Mic sensitivity set to {}%", next), false);
             } else {
                 let speeds = ["Low", "Med", "High"];
-                let idx = speeds.iter().position(|s| s.eq_ignore_ascii_case(&app.aura_data.speed)).unwrap_or(1);
+                let idx = speeds
+                    .iter()
+                    .position(|s| s.eq_ignore_ascii_case(&app.aura_data.speed))
+                    .unwrap_or(1);
                 let n = ((idx as i32 + dir + 3) % 3) as usize;
                 app.aura_data.speed = speeds[n].to_string();
                 if app.active_software_effect == SoftwareEffect::None && app.aura_brightness > 0 {
@@ -1183,32 +1541,52 @@ async fn adjust_aura_field<B: Backend>(app: &mut AppState<B>, dir: i32) {
         }
         9 => {
             app.aura_power.boot = !app.aura_power.boot;
-            let state = if app.aura_power.boot { "enabled" } else { "disabled" };
+            let state = if app.aura_power.boot {
+                "enabled"
+            } else {
+                "disabled"
+            };
             app.set_status(format!("Boot backlight {state}"), false);
             let _ = app.backend.set_aura_power(&app.aura_power).await;
         }
         10 => {
             app.aura_power.awake = !app.aura_power.awake;
-            let state = if app.aura_power.awake { "enabled" } else { "disabled" };
+            let state = if app.aura_power.awake {
+                "enabled"
+            } else {
+                "disabled"
+            };
             app.set_status(format!("Awake backlight {state}"), false);
             let _ = app.backend.set_aura_power(&app.aura_power).await;
         }
         11 => {
             app.aura_power.sleep = !app.aura_power.sleep;
-            let state = if app.aura_power.sleep { "enabled" } else { "disabled" };
+            let state = if app.aura_power.sleep {
+                "enabled"
+            } else {
+                "disabled"
+            };
             app.set_status(format!("Sleep backlight {state}"), false);
             let _ = app.backend.set_aura_power(&app.aura_power).await;
         }
         12 => {
             app.aura_power.shutdown = !app.aura_power.shutdown;
-            let state = if app.aura_power.shutdown { "enabled" } else { "disabled" };
+            let state = if app.aura_power.shutdown {
+                "enabled"
+            } else {
+                "disabled"
+            };
             app.set_status(format!("Shutdown backlight {state}"), false);
             let _ = app.backend.set_aura_power(&app.aura_power).await;
         }
         13 => {
             let modes = ["Off", "Static", "Bounce", "Slash", "Flow", "Spectrum"];
-            let cur_idx = modes.iter().position(|m| m.eq_ignore_ascii_case(&app.slash_mode)).unwrap_or(1);
-            let next_idx = ((cur_idx as i32 + dir + modes.len() as i32) % modes.len() as i32) as usize;
+            let cur_idx = modes
+                .iter()
+                .position(|m| m.eq_ignore_ascii_case(&app.slash_mode))
+                .unwrap_or(1);
+            let next_idx =
+                ((cur_idx as i32 + dir + modes.len() as i32) % modes.len() as i32) as usize;
             app.slash_mode = modes[next_idx].to_string();
             let _ = app.backend.set_slash_mode(&app.slash_mode).await;
             app.set_status(format!("Slash Mode: {}", app.slash_mode), false);
@@ -1282,5 +1660,3 @@ async fn adjust_picker_slider<B: Backend>(app: &mut AppState<B>, dir: i32) {
         app.apply_software_effect().await;
     }
 }
-
-

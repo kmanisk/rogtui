@@ -23,8 +23,18 @@ pub fn render_power<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
     lines.push(section_rule("Profile", width, theme));
 
     // Row 0: Active Profile
-    let active_spans = choice_widget(app.platform_profile.as_str(), app.power_selected_field == 0, theme);
-    lines.push(label_value_row("Active profile", active_spans, app.power_selected_field == 0, label_width, theme));
+    let active_spans = choice_widget(
+        app.platform_profile.as_str(),
+        app.power_selected_field == 0,
+        theme,
+    );
+    lines.push(label_value_row(
+        "Active profile",
+        active_spans,
+        app.power_selected_field == 0,
+        label_width,
+        theme,
+    ));
 
     // Row 1: When plugged in
     let ac_label = if app.auto_ac {
@@ -33,7 +43,13 @@ pub fn render_power<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
         "Off"
     };
     let ac_spans = choice_widget(ac_label, app.power_selected_field == 1, theme);
-    lines.push(label_value_row("When plugged in", ac_spans, app.power_selected_field == 1, label_width, theme));
+    lines.push(label_value_row(
+        "When plugged in",
+        ac_spans,
+        app.power_selected_field == 1,
+        label_width,
+        theme,
+    ));
 
     // Row 2: On battery
     let bat_label = if app.auto_battery {
@@ -42,16 +58,36 @@ pub fn render_power<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
         "Off"
     };
     let bat_spans = choice_widget(bat_label, app.power_selected_field == 2, theme);
-    lines.push(label_value_row("On battery", bat_spans, app.power_selected_field == 2, label_width, theme));
+    lines.push(label_value_row(
+        "On battery",
+        bat_spans,
+        app.power_selected_field == 2,
+        label_width,
+        theme,
+    ));
 
     // Profile characteristics details
     let prof_desc = match app.platform_profile {
-        crate::backend::types::PlatformProfile::Balanced => "Balanced CPU/GPU wattage · Dynamic fan curve · Everyday computing",
-        crate::backend::types::PlatformProfile::Performance => "Max sustained wattage · Higher thermal headroom · Gaming & compute",
-        crate::backend::types::PlatformProfile::Quiet => "Conservative power limits · Acoustic ceiling · Extended battery life",
-        crate::backend::types::PlatformProfile::Custom => "User-defined platform profile and fan curve parameters",
+        crate::backend::types::PlatformProfile::Balanced => {
+            "Balanced CPU/GPU wattage · Dynamic fan curve · Everyday computing"
+        }
+        crate::backend::types::PlatformProfile::Performance => {
+            "Max sustained wattage · Higher thermal headroom · Gaming & compute"
+        }
+        crate::backend::types::PlatformProfile::Quiet => {
+            "Conservative power limits · Acoustic ceiling · Extended battery life"
+        }
+        crate::backend::types::PlatformProfile::Custom => {
+            "User-defined platform profile and fan curve parameters"
+        }
     };
-    lines.push(label_value_row("Tuning profile", vec![Span::styled(prof_desc, Style::default().fg(theme.dim))], false, label_width, theme));
+    lines.push(label_value_row(
+        "Tuning profile",
+        vec![Span::styled(prof_desc, Style::default().fg(theme.dim))],
+        false,
+        label_width,
+        theme,
+    ));
     lines.push(Line::from(""));
 
     // -------------------------------------------------------------------------
@@ -68,7 +104,13 @@ pub fn render_power<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
     } else {
         format!("{current_level}%")
     };
-    lines.push(label_value_row("Current level", vec![Span::styled(level_status, Style::default().fg(theme.fg))], false, label_width, theme));
+    lines.push(label_value_row(
+        "Current level",
+        vec![Span::styled(level_status, Style::default().fg(theme.fg))],
+        false,
+        label_width,
+        theme,
+    ));
 
     // Row 3: Charge Limit Slider
     let slider_width = 24.min(width.saturating_sub(label_width + 24));
@@ -78,7 +120,13 @@ pub fn render_power<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
         app.power_selected_field == 3,
         theme,
     );
-    lines.push(label_value_row("Charge limit", limit_spans, app.power_selected_field == 3, label_width, theme));
+    lines.push(label_value_row(
+        "Charge limit",
+        limit_spans,
+        app.power_selected_field == 3,
+        label_width,
+        theme,
+    ));
 
     // Row 4: One-Shot Full Charge
     let one_shot_str = if app.is_full_charge_active {
@@ -86,24 +134,36 @@ pub fn render_power<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
     } else {
         "[ Start ↵ ]"
     };
-    let mut one_shot_spans = vec![
-        Span::styled(
-            one_shot_str,
-            if app.power_selected_field == 4 {
-                Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)
-            } else if app.is_full_charge_active {
-                Style::default().fg(theme.ok)
-            } else {
-                Style::default().fg(theme.dim)
-            },
-        ),
-    ];
+    let mut one_shot_spans = vec![Span::styled(
+        one_shot_str,
+        if app.power_selected_field == 4 {
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD)
+        } else if app.is_full_charge_active {
+            Style::default().fg(theme.ok)
+        } else {
+            Style::default().fg(theme.dim)
+        },
+    )];
     if app.is_full_charge_active {
-        one_shot_spans.push(Span::styled("   Charges to 100% until unplugged", Style::default().fg(theme.dim)));
+        one_shot_spans.push(Span::styled(
+            "   Charges to 100% until unplugged",
+            Style::default().fg(theme.dim),
+        ));
     } else {
-        one_shot_spans.push(Span::styled("   Charge to 100% once for travel", Style::default().fg(theme.dim)));
+        one_shot_spans.push(Span::styled(
+            "   Charge to 100% once for travel",
+            Style::default().fg(theme.dim),
+        ));
     }
-    lines.push(label_value_row("Full charge once", one_shot_spans, app.power_selected_field == 4, label_width, theme));
+    lines.push(label_value_row(
+        "Full charge once",
+        one_shot_spans,
+        app.power_selected_field == 4,
+        label_width,
+        theme,
+    ));
 
     // Battery care guidance
     let advice = match app.charge_limit {
@@ -111,7 +171,13 @@ pub fn render_power<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
         66..=85 => "Balanced threshold extending battery lifespan by 2-3x while retaining portable runtime.",
         _ => "100% full charge maximizes portable runtime; consider 80% on AC to prevent degradation.",
     };
-    lines.push(label_value_row("Battery care", vec![Span::styled(advice, Style::default().fg(theme.dim))], false, label_width, theme));
+    lines.push(label_value_row(
+        "Battery care",
+        vec![Span::styled(advice, Style::default().fg(theme.dim))],
+        false,
+        label_width,
+        theme,
+    ));
     lines.push(Line::from(""));
 
     // -------------------------------------------------------------------------
@@ -122,7 +188,10 @@ pub fn render_power<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
     let health_pct = app.sensors.battery_health_percent.unwrap_or(98);
     lines.push(label_value_row(
         "Health",
-        vec![Span::styled(format!("{health_pct}%"), Style::default().fg(theme.ok))],
+        vec![Span::styled(
+            format!("{health_pct}%"),
+            Style::default().fg(theme.ok),
+        )],
         false,
         label_width,
         theme,
@@ -131,7 +200,10 @@ pub fn render_power<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
     let cycles = app.sensors.battery_cycle_count.unwrap_or(42);
     lines.push(label_value_row(
         "Cycles",
-        vec![Span::styled(format!("{cycles}"), Style::default().fg(theme.fg))],
+        vec![Span::styled(
+            format!("{cycles}"),
+            Style::default().fg(theme.fg),
+        )],
         false,
         label_width,
         theme,

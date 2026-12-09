@@ -84,6 +84,15 @@ impl SoftwareEffect {
         )
     }
 
+    /// Idle housekeeping does not need the animation polling cadence.
+    pub fn ui_poll_interval(self, brightness: u32) -> std::time::Duration {
+        std::time::Duration::from_millis(if brightness > 0 && self.is_animated() {
+            50
+        } else {
+            250
+        })
+    }
+
     pub fn is_fast_effect(self) -> bool {
         self.is_animated()
     }
@@ -363,21 +372,35 @@ impl FanCurve {
                     return p1.pwm_percent as f64;
                 }
                 let ratio = (current_temp - p1.temp as f64) / range;
-                return p1.pwm_percent as f64 + ratio * ((p2.pwm_percent as i16 - p1.pwm_percent as i16) as f64);
+                return p1.pwm_percent as f64
+                    + ratio * ((p2.pwm_percent as i16 - p1.pwm_percent as i16) as f64);
             }
         }
         last.pwm_percent as f64
     }
 
-    pub fn edit_speed(&mut self, idx: usize, delta: i16, allow_unsafe_floor: bool) -> Result<(), String> {
+    pub fn edit_speed(
+        &mut self,
+        idx: usize,
+        delta: i16,
+        allow_unsafe_floor: bool,
+    ) -> Result<(), String> {
         if idx >= self.points.len() {
             return Err("Index out of bounds".to_string());
         }
         let cur = self.points[idx].pwm_percent as i16;
         let target = cur + delta;
 
-        let lower_limit = if idx > 0 { self.points[idx - 1].pwm_percent as i16 } else { 0 };
-        let upper_limit = if idx + 1 < self.points.len() { self.points[idx + 1].pwm_percent as i16 } else { 100 };
+        let lower_limit = if idx > 0 {
+            self.points[idx - 1].pwm_percent as i16
+        } else {
+            0
+        };
+        let upper_limit = if idx + 1 < self.points.len() {
+            self.points[idx + 1].pwm_percent as i16
+        } else {
+            100
+        };
 
         let mut clamped = target.clamp(lower_limit, upper_limit).clamp(0, 100);
 
@@ -385,16 +408,22 @@ impl FanCurve {
         if self.points[idx].temp >= 80 && clamped < 30 && !allow_unsafe_floor {
             clamped = 30;
             self.points[idx].pwm_percent = clamped as u8;
-            return Err("Safety policy: minimum 30% at >= 80 C (use Shift+O to override)".to_string());
+            return Err(
+                "Safety policy: minimum 30% at >= 80 C (use Shift+O to override)".to_string(),
+            );
         }
 
         self.points[idx].pwm_percent = clamped as u8;
 
         if target < lower_limit {
-            return Err(format!("Limited by previous point (cannot be below {lower_limit}%)"));
+            return Err(format!(
+                "Limited by previous point (cannot be below {lower_limit}%)"
+            ));
         }
         if target > upper_limit {
-            return Err(format!("Limited by next point (cannot exceed {upper_limit}%)"));
+            return Err(format!(
+                "Limited by next point (cannot exceed {upper_limit}%)"
+            ));
         }
         Ok(())
     }
@@ -406,17 +435,31 @@ impl FanCurve {
         let cur = self.points[idx].temp as i16;
         let target = cur + delta;
 
-        let lower_limit = if idx > 0 { self.points[idx - 1].temp as i16 + 1 } else { 30 };
-        let upper_limit = if idx + 1 < self.points.len() { self.points[idx + 1].temp as i16 - 1 } else { 100 };
+        let lower_limit = if idx > 0 {
+            self.points[idx - 1].temp as i16 + 1
+        } else {
+            30
+        };
+        let upper_limit = if idx + 1 < self.points.len() {
+            self.points[idx + 1].temp as i16 - 1
+        } else {
+            100
+        };
 
         let clamped = target.clamp(lower_limit, upper_limit).clamp(30, 100);
         self.points[idx].temp = clamped as u8;
 
         if target < lower_limit {
-            return Err(format!("Limited by previous point (must be > {} C)", lower_limit - 1));
+            return Err(format!(
+                "Limited by previous point (must be > {} C)",
+                lower_limit - 1
+            ));
         }
         if target > upper_limit {
-            return Err(format!("Limited by next point (must be < {} C)", upper_limit + 1));
+            return Err(format!(
+                "Limited by next point (must be < {} C)",
+                upper_limit + 1
+            ));
         }
         Ok(())
     }
@@ -611,9 +654,12 @@ impl RgbColor {
         if cleaned.len() != 6 {
             return Err("Hex colour must be 6 hex characters (e.g. #FFAA00 or FFAA00)");
         }
-        let r = u8::from_str_radix(&cleaned[0..2], 16).map_err(|_| "Invalid hex characters for Red")?;
-        let g = u8::from_str_radix(&cleaned[2..4], 16).map_err(|_| "Invalid hex characters for Green")?;
-        let b = u8::from_str_radix(&cleaned[4..6], 16).map_err(|_| "Invalid hex characters for Blue")?;
+        let r =
+            u8::from_str_radix(&cleaned[0..2], 16).map_err(|_| "Invalid hex characters for Red")?;
+        let g = u8::from_str_radix(&cleaned[2..4], 16)
+            .map_err(|_| "Invalid hex characters for Green")?;
+        let b = u8::from_str_radix(&cleaned[4..6], 16)
+            .map_err(|_| "Invalid hex characters for Blue")?;
         Ok(Self { r, g, b })
     }
 
@@ -626,7 +672,11 @@ impl RgbColor {
         let delta = max - min;
 
         let v = max * 100.0;
-        let s = if max == 0.0 { 0.0 } else { (delta / max) * 100.0 };
+        let s = if max == 0.0 {
+            0.0
+        } else {
+            (delta / max) * 100.0
+        };
         let h = if delta == 0.0 {
             0.0
         } else if (max - rf).abs() < f32::EPSILON {
@@ -706,7 +756,8 @@ pub struct ArmouryAttribute {
 impl ArmouryAttribute {
     pub fn category(&self) -> &'static str {
         match self.node_name.as_str() {
-            "gpu_mux_mode" | "dgpu_disable" | "nv_base_tgp" | "nv_tgp" | "nv_dynamic_boost" | "nv_temp_target" => "GPU",
+            "gpu_mux_mode" | "dgpu_disable" | "nv_base_tgp" | "nv_tgp" | "nv_dynamic_boost"
+            | "nv_temp_target" => "GPU",
             "panel_overdrive" | "screen_auto_brightness" => "Display",
             "ppt_pl1_spl" | "ppt_pl2_sppt" => "Power limits",
             "charge_mode" => "Battery",
@@ -910,4 +961,3 @@ mod tests {
         assert!(unsafe_curve.validate().is_err());
     }
 }
-

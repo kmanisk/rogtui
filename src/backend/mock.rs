@@ -1,8 +1,8 @@
 use std::sync::Mutex;
 
 use crate::backend::types::{
-    ArmouryAttribute, AttributeKind, AuraModeData, AuraPowerState, FanCurve,
-    GpuMode, GpuPowerState, PendingUserAction, PlatformProfile, RgbColor, SensorData,
+    ArmouryAttribute, AttributeKind, AuraModeData, AuraPowerState, FanCurve, GpuMode,
+    GpuPowerState, PendingUserAction, PlatformProfile, RgbColor, SensorData,
 };
 use crate::backend::Backend;
 
@@ -195,7 +195,12 @@ impl MockBackend {
 }
 
 impl Backend for MockBackend {
-    fn persists_user_state(&self) -> bool { false }
+    fn persists_user_state(&self) -> bool {
+        false
+    }
+    fn allows_live_capture(&self) -> bool {
+        false
+    }
     async fn get_platform_profile(&self) -> anyhow::Result<PlatformProfile> {
         let lock = self.state.lock().unwrap();
         Ok(lock.platform_profile)
@@ -316,10 +321,18 @@ impl Backend for MockBackend {
         Ok(lock.fan_curves.clone())
     }
 
-    async fn set_fan_curve(&self, _profile: PlatformProfile, curve: &FanCurve) -> anyhow::Result<()> {
+    async fn set_fan_curve(
+        &self,
+        _profile: PlatformProfile,
+        curve: &FanCurve,
+    ) -> anyhow::Result<()> {
         curve.validate().map_err(|e| anyhow::anyhow!(e))?;
         let mut lock = self.state.lock().unwrap();
-        if let Some(pos) = lock.fan_curves.iter().position(|c| c.fan_name == curve.fan_name) {
+        if let Some(pos) = lock
+            .fan_curves
+            .iter()
+            .position(|c| c.fan_name == curve.fan_name)
+        {
             lock.fan_curves[pos] = curve.clone();
         } else {
             lock.fan_curves.push(curve.clone());
@@ -327,7 +340,11 @@ impl Backend for MockBackend {
         Ok(())
     }
 
-    async fn set_fan_curves_enabled(&self, _profile: PlatformProfile, enabled: bool) -> anyhow::Result<()> {
+    async fn set_fan_curves_enabled(
+        &self,
+        _profile: PlatformProfile,
+        enabled: bool,
+    ) -> anyhow::Result<()> {
         let mut lock = self.state.lock().unwrap();
         for curve in &mut lock.fan_curves {
             curve.enabled = enabled;
@@ -338,8 +355,18 @@ impl Backend for MockBackend {
     async fn set_curves_to_defaults(&self, _profile: PlatformProfile) -> anyhow::Result<()> {
         let mut lock = self.state.lock().unwrap();
         lock.fan_curves = vec![
-            FanCurve::new("CPU", [45, 55, 65, 72, 78, 84, 90, 96], [5, 15, 30, 50, 65, 78, 88, 100], true),
-            FanCurve::new("GPU", [45, 55, 65, 72, 78, 84, 90, 96], [5, 15, 30, 50, 65, 78, 88, 100], true),
+            FanCurve::new(
+                "CPU",
+                [45, 55, 65, 72, 78, 84, 90, 96],
+                [5, 15, 30, 50, 65, 78, 88, 100],
+                true,
+            ),
+            FanCurve::new(
+                "GPU",
+                [45, 55, 65, 72, 78, 84, 90, 96],
+                [5, 15, 30, 50, 65, 78, 88, 100],
+                true,
+            ),
         ];
         Ok(())
     }
@@ -440,7 +467,11 @@ impl Backend for MockBackend {
 
     async fn set_armoury_attribute(&self, node_name: &str, value: i32) -> anyhow::Result<()> {
         let mut lock = self.state.lock().unwrap();
-        if let Some(attr) = lock.armoury_attributes.iter_mut().find(|a| a.node_name == node_name) {
+        if let Some(attr) = lock
+            .armoury_attributes
+            .iter_mut()
+            .find(|a| a.node_name == node_name)
+        {
             attr.current_value = value;
         }
         Ok(())
@@ -448,7 +479,11 @@ impl Backend for MockBackend {
 
     async fn restore_armoury_default(&self, node_name: &str) -> anyhow::Result<()> {
         let mut lock = self.state.lock().unwrap();
-        if let Some(attr) = lock.armoury_attributes.iter_mut().find(|a| a.node_name == node_name) {
+        if let Some(attr) = lock
+            .armoury_attributes
+            .iter_mut()
+            .find(|a| a.node_name == node_name)
+        {
             attr.current_value = attr.default_value;
         }
         Ok(())

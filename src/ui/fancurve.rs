@@ -7,8 +7,8 @@ use ratatui::{
 };
 
 use crate::app::AppState;
-use crate::backend::Backend;
 use crate::backend::types::FanCurve;
+use crate::backend::Backend;
 use crate::ui::theme::Theme;
 use crate::ui::widgets::{choice_widget, section_rule, toggle_widget};
 
@@ -39,7 +39,9 @@ pub fn render_fancurve<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect)
         _ => "Aggressive",
     };
 
-    let is_monotonic = active_curve.map(|c| c.check_monotonicity().is_ok()).unwrap_or(true);
+    let is_monotonic = active_curve
+        .map(|c| c.check_monotonicity().is_ok())
+        .unwrap_or(true);
 
     // Vertical layout:
     // Header (1)
@@ -72,13 +74,19 @@ pub fn render_fancurve<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect)
     header_spans.extend(choice_widget(preset_name, false, theme));
     header_spans.push(Span::styled("  s    ", Style::default().fg(theme.dim)));
 
-    header_spans.push(Span::styled("Custom curve ", Style::default().fg(theme.dim)));
+    header_spans.push(Span::styled(
+        "Custom curve ",
+        Style::default().fg(theme.dim),
+    ));
     header_spans.extend(toggle_widget(is_custom, false, theme));
     header_spans.push(Span::styled("  c", Style::default().fg(theme.dim)));
 
     if app.is_fan_curve_modified() {
         header_spans.push(Span::raw("    "));
-        header_spans.push(Span::styled("Unsaved changes", Style::default().fg(theme.warn)));
+        header_spans.push(Span::styled(
+            "Unsaved changes",
+            Style::default().fg(theme.warn),
+        ));
     }
 
     f.render_widget(Paragraph::new(Line::from(header_spans)), main_chunks[0]);
@@ -87,7 +95,10 @@ pub fn render_fancurve<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect)
         f.render_widget(
             Paragraph::new(Line::from(vec![
                 Span::raw("  "),
-                Span::styled("Non-monotonic curve detected. Temperatures must increase with speed.", Style::default().fg(theme.err)),
+                Span::styled(
+                    "Non-monotonic curve detected. Temperatures must increase with speed.",
+                    Style::default().fg(theme.err),
+                ),
             ])),
             main_chunks[2],
         );
@@ -122,11 +133,26 @@ pub fn render_fancurve<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect)
         let live_speed = curve.interpolate(live_temp);
 
         // Render Chart
-        render_fan_chart(f, chart_area, curve, app.active_point_idx, live_temp, live_speed, theme);
+        render_fan_chart(
+            f,
+            chart_area,
+            curve,
+            app.active_point_idx,
+            live_temp,
+            live_speed,
+            theme,
+        );
 
         // Render Table (if visible)
         if let Some(tbl_rect) = table_area {
-            render_fan_table(f, tbl_rect, curve, app.active_point_idx, app.fan_selected_col, theme);
+            render_fan_table(
+                f,
+                tbl_rect,
+                curve,
+                app.active_point_idx,
+                app.fan_selected_col,
+                theme,
+            );
         }
 
         // 3. Readout row at bottom
@@ -136,7 +162,11 @@ pub fn render_fancurve<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect)
             (0, 0)
         };
 
-        let col_name = if app.fan_selected_col == 0 { "Speed" } else { "Temp" };
+        let col_name = if app.fan_selected_col == 0 {
+            "Speed"
+        } else {
+            "Temp"
+        };
 
         let readout_spans = vec![
             Span::raw("  "),
@@ -146,7 +176,9 @@ pub fn render_fancurve<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect)
             ),
             Span::styled(
                 format!("{}°C → {}%", p_temp, p_speed),
-                Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 format!(" (editing {})", col_name),
@@ -269,9 +301,10 @@ fn render_fan_chart(
             "      │"
         };
 
-        let mut row_spans = vec![
-            Span::styled(y_label, Style::default().fg(Color::Rgb(70, 75, 85))),
-        ];
+        let mut row_spans = vec![Span::styled(
+            y_label,
+            Style::default().fg(Color::Rgb(70, 75, 85)),
+        )];
 
         for c in 0..plot_w {
             let ch = char_grid[r][c];
@@ -361,12 +394,16 @@ fn render_fan_table(
 
     // Header row: Point   Temp   Speed
     let temp_hdr_style = if selected_col == 1 {
-        Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD)
     } else {
         Style::default().fg(theme.dim)
     };
     let speed_hdr_style = if selected_col == 0 {
-        Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD)
     } else {
         Style::default().fg(theme.dim)
     };
@@ -387,13 +424,17 @@ fn render_fan_table(
         let (temp_style, speed_style) = if is_sel {
             if selected_col == 1 {
                 (
-                    Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(theme.accent)
+                        .add_modifier(Modifier::BOLD),
                     Style::default().fg(theme.fg),
                 )
             } else {
                 (
                     Style::default().fg(theme.fg),
-                    Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(theme.accent)
+                        .add_modifier(Modifier::BOLD),
                 )
             }
         } else {
@@ -419,18 +460,30 @@ fn render_fan_table(
             Span::styled(
                 gutter,
                 if is_sel {
-                    Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)
+                    Style::default()
+                        .fg(theme.accent)
+                        .add_modifier(Modifier::BOLD)
                 } else {
                     Style::default()
                 },
             ),
-            Span::styled(num_str, if is_sel { Style::default().fg(theme.fg).add_modifier(Modifier::BOLD) } else { Style::default().fg(theme.dim) }),
+            Span::styled(
+                num_str,
+                if is_sel {
+                    Style::default().fg(theme.fg).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(theme.dim)
+                },
+            ),
             Span::styled(temp_str, temp_style),
             Span::styled(speed_str, speed_style),
         ];
 
         if is_invalid {
-            row_spans.push(Span::styled(" <!>", Style::default().fg(theme.err).add_modifier(Modifier::BOLD)));
+            row_spans.push(Span::styled(
+                " <!>",
+                Style::default().fg(theme.err).add_modifier(Modifier::BOLD),
+            ));
         }
 
         lines.push(Line::from(row_spans));
