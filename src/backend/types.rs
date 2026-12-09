@@ -48,6 +48,25 @@ impl SoftwareEffect {
         ]
     }
 
+    /// Effects for which the polling loops retain periodic hardware telemetry.
+    pub fn needs_sensor_refresh(self) -> bool {
+        match self {
+            Self::Heatmap | Self::GpuMode | Self::BatteryStatus | Self::CpuLoad => true,
+            Self::None
+            | Self::RainbowWave
+            | Self::ColorCycle
+            | Self::FireFlicker
+            | Self::Clouds
+            | Self::ThemeSync
+            | Self::Strobe
+            | Self::VoicePulse
+            | Self::AudioPulse
+            | Self::AudioWave
+            | Self::AmbientLight
+            | Self::AmbientAudioSync => false,
+        }
+    }
+
     pub fn is_animated(self) -> bool {
         matches!(
             self,

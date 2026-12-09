@@ -464,10 +464,10 @@ async fn app_loop<B: backend::Backend>(
                     }
                 }
 
-                let is_telemetry_tab = matches!(app.current_tab, ActiveTab::Dashboard | ActiveTab::FanCurves);
-                let needs_sensors = is_telemetry_tab
-                    || app.active_software_effect != SoftwareEffect::None
-                    || app.is_logging_metrics;
+                let needs_sensors = app.current_tab.needs_sensor_refresh(
+                    app.active_software_effect,
+                    app.is_logging_metrics,
+                );
 
                 let mut did_refresh_sensors = false;
                 if needs_sensors && now.duration_since(last_sensor_time) >= Duration::from_millis(1000) {

@@ -24,10 +24,10 @@
 
 ## What Can rogtui Do?
 
-`rogtui` provides full hardware control for ASUS ROG and TUF laptops through a clean, modern terminal interface. Built in pure Rust, it launches in under 2ms, uses 0.0% CPU when idle, and speaks directly to `asusd` and `supergfxd` over system D-Bus.
+`rogtui` provides full hardware control for ASUS ROG and TUF laptops through a clean, modern terminal interface. Built in Rust with throttled sensor polling and a lightweight terminal interface, it speaks directly to `asusd` and `supergfxd` over system D-Bus.
 
 ### Performance & Fan Curve Studio
-- **Instant Profile Switching:** Toggle between Quiet, Balanced, and Performance modes on the fly (`p`).
+- **Instant Profile Switching:** Toggle between Quiet, Balanced, and Performance modes on the fly (`h` / `l` or arrow keys on Dash and the Power profile row; `p` cycles forward).
 - **8-Point Custom Fan Curves:** Calibrate custom temperature-to-PWM fan curves for CPU and GPU fans with live thermal marker tracking (`◆`).
 - **AC / Battery Auto-Switching:** Automatically switch profiles when connecting or disconnecting the charger.
 - **Safety Clamps:** Enforces non-decreasing fan curves and emergency cooling minimums above 80°C.
@@ -116,7 +116,8 @@ install -Dm755 target/release/rogtui ~/.local/bin/rogtui
 | `b` / `B` | RGB | Adjust keyboard backlight brightness (Off, Low, Med, High) |
 | `c` | RGB / Fan | Open color picker modal (RGB) / toggle custom fan curve (Fan) |
 | `#` | RGB | Enter 6-digit hex color directly (e.g. `ff4080`) |
-| `p` | Global | Quick cycle active Platform Profile (Dashboard) |
+| `h` / `l` or `←` / `→` | Dashboard / Power profile row | Previous / next platform profile |
+| `p` | Outside RGB | Quick cycle active platform profile |
 | `w` | Fan | Write staged fan curve to hardware EC |
 | `r` | Fan | Reset selected fan curve to factory BIOS defaults |
 | `f` | Fan | Toggle CPU / GPU fan curve selection |
@@ -224,6 +225,8 @@ Software RGB animations, reactive microphone meters, and ambient screen sync can
 ---
 
 ## Documentation
+
+- [Telemetry and rendering performance](docs/telemetry-performance.md): reproducible benchmarks and measurement limits.
 
 For technical specifications, D-Bus interfaces, and architecture deep-dives:
 - [`docs/rogtui-hardware-control.md`](docs/rogtui-hardware-control.md): Hardware control architecture and Aura algorithms.

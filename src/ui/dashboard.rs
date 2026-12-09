@@ -145,6 +145,22 @@ fn format_temp_legend(
     spans
 }
 
+// Group adjacent cells with the same style. A plotted Braille character used
+// to allocate its own String and Span, even on long continuous chart lines.
+fn append_braille_row(spans: &mut Vec<Span<'static>>, row: &[u8], color: Color) {
+    for run in row.chunk_by(|a, b| (*a == 0) == (*b == 0)) {
+        if run[0] == 0 {
+            spans.push(Span::raw(" ".repeat(run.len())));
+        } else {
+            let mut text = String::with_capacity(run.len() * 3);
+            for &bits in run {
+                text.push(char::from_u32(0x2800 + u32::from(bits)).unwrap_or(' '));
+            }
+            spans.push(Span::styled(text, Style::default().fg(color)));
+        }
+    }
+}
+
 fn render_two_temp_charts(
     cpu: &TempSeriesInfo,
     gpu: &TempSeriesInfo,
@@ -181,14 +197,7 @@ fn render_two_temp_charts(
 
         // Left chart (CPU)
         row_spans.push(Span::styled(y_labels[row], Style::default().fg(theme.dim)));
-        for &bits in cpu_grid[row].iter().take(plot_w_left) {
-            if bits > 0 {
-                let ch = char::from_u32(0x2800 + bits as u32).unwrap_or(' ');
-                row_spans.push(Span::styled(ch.to_string(), Style::default().fg(theme.accent)));
-            } else {
-                row_spans.push(Span::raw(" "));
-            }
-        }
+        append_braille_row(&mut row_spans, &cpu_grid[row], theme.accent);
 
         // Gap
         row_spans.push(Span::raw(" ".repeat(gap)));
@@ -212,14 +221,7 @@ fn render_two_temp_charts(
                 row_spans.push(Span::raw(" ".repeat(plot_w_right)));
             }
         } else {
-            for &bits in gpu_grid[row].iter().take(plot_w_right) {
-                if bits > 0 {
-                    let ch = char::from_u32(0x2800 + bits as u32).unwrap_or(' ');
-                    row_spans.push(Span::styled(ch.to_string(), Style::default().fg(Color::Magenta)));
-                } else {
-                    row_spans.push(Span::raw(" "));
-                }
-            }
+            append_braille_row(&mut row_spans, &gpu_grid[row], Color::Magenta);
         }
 
         lines.push(Line::from(row_spans));

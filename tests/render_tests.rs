@@ -118,6 +118,7 @@ async fn test_dashboard_two_temperature_graphs_and_single_line_footer() {
     for x in 0..80 {
         last_row.push_str(buffer[(x, 23)].symbol());
     }
+    assert!(last_row.contains("h/l profile"), "Row 24 must advertise h/l: {last_row}");
     assert!(last_row.contains("p cycle profile"), "Row 24 must contain p cycle profile: {last_row}");
     assert!(last_row.contains("help"), "Row 24 must contain help");
     assert!(last_row.contains("quit"), "Row 24 must contain quit");

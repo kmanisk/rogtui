@@ -82,20 +82,7 @@ pub async fn handle_key_event<B: Backend>(app: &mut AppState<B>, key: KeyEvent) 
                         app.set_status(format!("Switched to {fan_name} (edits discarded)"), false);
                     }
                     ConfirmAction::DiscardFanChangesSwitchProfile(target_profile) => {
-                        if let Some(appl) = app.applied_fan_curves.get(app.active_fan_idx).cloned() {
-                            if let Some(curr) = app.fan_curves.get_mut(app.active_fan_idx) {
-                                *curr = appl;
-                            }
-                        }
-                        if let Err(e) = app.backend.set_platform_profile(target_profile).await {
-                            app.set_status(format!("Failed to switch profile: {e}"), true);
-                        } else {
-                            app.platform_profile = target_profile;
-                            let new_curves = app.backend.get_fan_curves(target_profile).await.unwrap_or_default();
-                            app.applied_fan_curves = new_curves.clone();
-                            app.fan_curves = new_curves;
-                            app.set_status(format!("Platform Profile: {}", target_profile.as_str()), false);
-                        }
+                        apply_profile_change(app, target_profile).await;
                     }
                     ConfirmAction::ApplyArmouryAttr { node_name, value, display_name } => {
                         match app.backend.set_armoury_attribute(&node_name, value).await {
@@ -306,26 +293,7 @@ pub async fn handle_key_event<B: Backend>(app: &mut AppState<B>, key: KeyEvent) 
         KeyCode::Char('4') => { app.current_tab = ActiveTab::Aura; return; }
         KeyCode::Char('5') => { app.current_tab = ActiveTab::System; return; }
         KeyCode::Char('p') if app.current_tab != ActiveTab::Aura => {
-            let next_p = match app.platform_profile {
-                PlatformProfile::Quiet => PlatformProfile::Balanced,
-                PlatformProfile::Balanced => PlatformProfile::Performance,
-                PlatformProfile::Performance => PlatformProfile::Quiet,
-                PlatformProfile::Custom => PlatformProfile::Balanced,
-            };
-            if app.is_fan_curve_modified() {
-                app.confirm_modal = Some((
-                    format!("Discard unsaved fan curve edits and switch to {}?", next_p.as_str()),
-                    ConfirmAction::DiscardFanChangesSwitchProfile(next_p),
-                ));
-            } else if let Err(e) = app.backend.set_platform_profile(next_p).await {
-                app.set_status(format!("Failed to cycle profile: {e}"), true);
-            } else {
-                app.platform_profile = next_p;
-                let new_curves = app.backend.get_fan_curves(next_p).await.unwrap_or_default();
-                app.applied_fan_curves = new_curves.clone();
-                app.fan_curves = new_curves;
-                app.set_status(format!("Profile set to {}", next_p.as_str()), false);
-            }
+            request_profile_change(app, 1).await;
             return;
         }
         _ => {}
@@ -342,18 +310,48 @@ pub async fn handle_key_event<B: Backend>(app: &mut AppState<B>, key: KeyEvent) 
 }
 
 async fn handle_dashboard<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
-    if matches!(key.code, KeyCode::Enter | KeyCode::Char(' ')) {
-        let next_p = match app.platform_profile {
-            PlatformProfile::Quiet => PlatformProfile::Balanced,
-            PlatformProfile::Balanced => PlatformProfile::Performance,
-            PlatformProfile::Performance => PlatformProfile::Quiet,
-            PlatformProfile::Custom => PlatformProfile::Balanced,
-        };
-        if let Err(e) = app.backend.set_platform_profile(next_p).await {
-            app.set_status(format!("Error setting profile: {e}"), true);
-        } else {
-            app.platform_profile = next_p;
-            app.set_status(format!("Profile set to {}", next_p.as_str()), false);
+    match key.code {
+        KeyCode::Left | KeyCode::Char('h') => request_profile_change(app, -1).await,
+        KeyCode::Right | KeyCode::Char('l') | KeyCode::Enter | KeyCode::Char(' ') => {
+            request_profile_change(app, 1).await;
+        }
+        _ => {}
+    }
+}
+
+/// All interactive profile controls share the same guard and update path.
+async fn request_profile_change<B: Backend>(app: &mut AppState<B>, dir: i32) {
+    let target = cycle_profile(app.platform_profile, dir);
+    if app.fan_curves != app.applied_fan_curves {
+        app.confirm_modal = Some((
+            format!("Discard unsaved fan curve edits and switch to {}?", target.as_str()),
+            ConfirmAction::DiscardFanChangesSwitchProfile(target),
+        ));
+    } else {
+        apply_profile_change(app, target).await;
+    }
+}
+
+async fn apply_profile_change<B: Backend>(app: &mut AppState<B>, target: PlatformProfile) {
+    if let Err(e) = app.backend.set_platform_profile(target).await {
+        app.set_status(format!("Failed to switch profile: {e}"), true);
+        return;
+    }
+    app.platform_profile = target;
+    app.last_known_good_curve = None;
+    match app.backend.get_fan_curves(target).await {
+        Ok(curves) => {
+            app.active_fan_idx = app.active_fan_idx.min(curves.len().saturating_sub(1));
+            app.applied_fan_curves = curves.clone();
+            app.fan_curves = curves;
+            app.set_status(format!("Profile set to {}", target.as_str()), false);
+        }
+        Err(e) => {
+            // Never allow curves belonging to the old profile to be applied to the new one.
+            app.fan_curves.clear();
+            app.applied_fan_curves.clear();
+            app.active_fan_idx = 0;
+            app.set_status(format!("Profile set to {}; fan curve reload failed: {e}", target.as_str()), true);
         }
     }
 }
@@ -521,11 +519,7 @@ async fn handle_power<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
 async fn adjust_power_field<B: Backend>(app: &mut AppState<B>, dir: i32) {
     match app.power_selected_field {
         0 => {
-            let next_p = cycle_profile(app.platform_profile, dir);
-            if app.backend.set_platform_profile(next_p).await.is_ok() {
-                app.platform_profile = next_p;
-                app.set_status(format!("Profile set to {}", next_p.as_str()), false);
-            }
+            request_profile_change(app, dir).await;
         }
         1 => {
             let options = [None, Some(PlatformProfile::Quiet), Some(PlatformProfile::Balanced), Some(PlatformProfile::Performance)];

@@ -276,6 +276,25 @@ impl RealBackend {
     pub fn connection(&self) -> &zbus::Connection {
         &self.conn
     }
+
+    /// Read only the properties needed by the telemetry UI. Disabling the
+    /// proxy cache avoids fetching every property for a short-lived proxy.
+    async fn read_armoury_toggle(&self, path: &'static str) -> Option<bool> {
+        let proxy = AsusArmouryProxy::builder(&self.conn)
+            .path(path)
+            .ok()?
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()
+            .await
+            .ok()?;
+        let available = proxy.available_attrs().await.ok()?;
+        if !available.iter().any(|attr| attr == "current_value") {
+            return None;
+        }
+
+        // Match the existing Armoury snapshot's fallback for a failed read.
+        Some(proxy.current_value().await.unwrap_or(-1) == 1)
+    }
 }
 
 impl super::Backend for RealBackend {
@@ -905,20 +924,23 @@ impl super::Backend for RealBackend {
             sensors.dgpu_power_state = "Off".to_string();
         }
 
-        // Quick check for panel_overdrive and screen_auto_brightness from Armoury
-        if let Ok(attrs) = self.get_armoury_attributes().await {
-            for attr in attrs {
-                if attr.node_name == "panel_overdrive" && attr.is_available {
-                    sensors.panel_overdrive = Some(attr.current_value == 1);
-                } else if attr.node_name == "screen_auto_brightness" && attr.is_available {
-                    let has_als = std::path::Path::new("/sys/devices/platform/asus-nb-wmi/als").exists()
-                        || std::path::Path::new("/sys/devices/platform/asus-nb-wmi/screen_auto_brightness").exists()
-                        || std::path::Path::new("/sys/bus/iio/devices").read_dir().map(|mut d| d.next().is_some()).unwrap_or(false);
-                    if has_als {
-                        sensors.screen_auto_brightness = Some(attr.current_value == 1);
-                    }
-                }
-            }
+        // Only these two Armoury values are used by SensorData. The full
+        // attribute inventory remains available to settings and diagnostics.
+        sensors.panel_overdrive = self
+            .read_armoury_toggle("/xyz/ljones/asus_armoury/panel_overdrive")
+            .await;
+
+        let has_als = std::path::Path::new("/sys/devices/platform/asus-nb-wmi/als").exists()
+            || std::path::Path::new("/sys/devices/platform/asus-nb-wmi/screen_auto_brightness")
+                .exists()
+            || std::path::Path::new("/sys/bus/iio/devices")
+                .read_dir()
+                .map(|mut entries| entries.next().is_some())
+                .unwrap_or(false);
+        if has_als {
+            sensors.screen_auto_brightness = self
+                .read_armoury_toggle("/xyz/ljones/asus_armoury/screen_auto_brightness")
+                .await;
         }
 
         Ok(sensors)

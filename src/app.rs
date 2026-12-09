@@ -31,6 +31,17 @@ impl ActiveTab {
         ]
     }
 
+    /// Preserve telemetry for visible sensor data and logging. RGB animations
+    /// that never read sensors must not trigger a full hardware scan each second.
+    pub fn needs_sensor_refresh(self, effect: SoftwareEffect, logging: bool) -> bool {
+        logging
+            || match self {
+                Self::Dashboard | Self::FanCurves => true,
+                Self::Power | Self::System => effect != SoftwareEffect::None,
+                Self::Aura => effect.needs_sensor_refresh(),
+            }
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             ActiveTab::Dashboard => "Dash",
@@ -1692,7 +1703,7 @@ impl<B: Backend> AppState<B> {
             SoftwareEffect::BatteryStatus => {
                 Self::compute_battery_color(
                     self.sensors.battery_charge_percent,
-                    &self.sensors.battery_status.clone(),
+                    &self.sensors.battery_status,
                 )
             }
             SoftwareEffect::CpuLoad => {

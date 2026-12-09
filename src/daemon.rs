@@ -258,13 +258,7 @@ pub async fn run_daemon() -> Result<()> {
                     }
                 }
                 let now = std::time::Instant::now();
-                let needs_sensors = matches!(
-                    app.active_software_effect,
-                    SoftwareEffect::Heatmap
-                        | SoftwareEffect::GpuMode
-                        | SoftwareEffect::BatteryStatus
-                        | SoftwareEffect::CpuLoad
-                );
+                let needs_sensors = app.active_software_effect.needs_sensor_refresh();
 
                 if needs_sensors && now.duration_since(last_sensor_time) >= Duration::from_millis(1000) {
                     app.refresh_sensors().await;

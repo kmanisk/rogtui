@@ -476,6 +476,7 @@ pub fn render_footer<B: Backend>(f: &mut Frame, area: Rect, app: &AppState<B>, t
     } else {
         match app.current_tab {
             ActiveTab::Dashboard => vec![
+                ("h/l", "profile"),
                 ("p", "cycle profile"),
                 ("Tab", "next tab"),
             ],
@@ -678,7 +679,11 @@ pub fn render_help_overlay(f: &mut Frame, area: Rect, current_tab: ActiveTab, th
         ActiveTab::Dashboard => {
             help_lines.push(Line::from(Span::styled("  -- Dash --", Style::default().fg(theme.dim))));
             help_lines.push(Line::from(vec![
-                Span::styled("  p                : ", Style::default().fg(theme.warn)),
+                Span::styled("  h / l or L/R     : ", Style::default().fg(theme.warn)),
+                Span::raw("Previous / next active platform profile"),
+            ]));
+            help_lines.push(Line::from(vec![
+                Span::styled("  p / Enter / Space: ", Style::default().fg(theme.warn)),
                 Span::raw("Cycle active platform profile (Quiet -> Balanced -> Performance)"),
             ]));
         }
