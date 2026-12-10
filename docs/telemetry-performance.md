@@ -218,3 +218,110 @@ Raw tuples:
 Main-thread context switches fell 73.1%; measured process CPU fell 83.3%.
 Live PSS rose about 0.96 MiB and startup results were noisy (median higher),
 so neither memory nor startup improvement is claimed.
+
+## Follow-up: System tab cache (2026-12-09)
+
+Cache the static About information once per process on first System tab
+render instead of repeatedly reading files and launching swaymsg. Display
+information is a session snapshot; restarting refreshes it. GPU name uses
+existing telemetry, and missing RAM/driver/OS/battery health data is not
+replaced with invented model-specific values.
+
+Three isolated mock PTY runs per build, 104x30, 100 repeated System-tab
+selection events spaced 50 ms apart. CPU accounting includes the TUI and
+its reaped subprocesses. Prior installed capability-aware build versus
+the reliability candidate, same host.
+
+| Sample | Before CPU ms | After CPU ms |
+|---|---:|---:|
+| 1 | 1810 | 60 |
+| 2 | 1980 | 50 |
+| 3 | 1460 | 20 |
+| Median | 1810 | 50 |
+
+Median measured CPU time fell 97.2% for this specific workload (36.2x lower).
+Each run lasted about 5.01 seconds. This is an intentionally redraw-heavy
+System-tab benchmark, not idle CPU or whole-application speed.
+Reproduce: `python examples/system_bench.py BEFORE_BINARY AFTER_BINARY`.
+No new runtime dependency. The four previously yanked locked entries were
+replaced with pin-project-lite 0.2.19 and serde/serde_core/serde_derive
+1.0.230 (Cargo selected non-yanked compatible versions). No other lockfile
+entries changed. Published v0.1.4 is immutable and remains unchanged.
+
+## NVML memory lifecycle and demand-driven sampling (2026-12-10)
+
+The real-backend memory profile isolated NVIDIA NVML as the dominant source
+of resident memory: standalone release probe PSS 994 KiB before init,
+27033 KiB after init, 27740 KiB after query and 6051 KiB after drop.
+A 12-iteration init/query/drop probe had post-drop PSS approximately
+4688–4735 KiB and wall times 19–77 ms. These observations describe the
+installed NVIDIA driver on this laptop, not a universal driver cost.
+
+Default policy is lazy, scoped NVML sampling, with the existing three-second
+cache retaining only measurements. No driver initialization on backend
+connection or non-GPU sensor requests. NVML selects the actual discovered PCI
+bus ID, not GPU index zero; raw device pointers remain local to the synchronous
+call. An optional resident policy (`ROGTUI_NVML_RESIDENT=1 rogtui`) retains
+the context only while GPU metrics are requested. A mutex serializes access
+and cleanup; a failed resident sample releases the context. GPU telemetry
+is requested for Dashboard, Fan, Heatmap and metrics logging. Idle RGB,
+battery/CPU effects and the headless non-Heatmap daemon do not need NVML.
+Runtime power state is checked before GPU queries, and inactive/missing
+devices invalidate the cache and release any context. A physical suspended
+GPU transition or multi-GPU machine was not tested; this is not a guarantee
+against an external runtime-PM race.
+
+Live backend isolated PTY, 104x30, no active RGB capture, active RTX 5050,
+stable AC, original hardware settings. Baseline is the previously installed
+qualification candidate, not the older public release. PSS medians in MiB:
+
+| Policy | Dashboard | RGB | System |
+|---|---:|---:|---:|
+| Previous | 28.54 | 28.57 | 28.60 |
+| Final scoped | 8.45 | 8.47 | 8.47 |
+| Final resident | 29.50 | 8.39 | 8.42 |
+
+Dashboard sampled for 15 seconds (resident 12 seconds); idle tabs four
+seconds each. Final scoped RSS median 10.77 MiB, USS 8.40 MiB.
+Final scoped dashboard median PSS is 70.4% lower than baseline.
+Initial scoped A/B: 8.33 MiB PSS, sampled max 23.75 MiB; final observed max
+11.99 MiB. These maxima are sampled, not guaranteed peak bounds. NVML can
+briefly use approximately the previous memory footprint while sampling.
+CPU cost on the initial baseline/scoped run: 0.265% / 1.130% of one core.
+Final scoped/resident Dashboard: 1.527% / 0.579% of one core. Short,
+sequential tests are noisy and not a gaming FPS benchmark. Scope is chosen
+by default for RAM reduction, not lower active-monitoring CPU consumption.
+Resident mode is the lower-overhead alternative and releases NVML outside
+the relevant views.
+
+Read-only GPU lifecycle check confirms actual temperature, utilization and
+power for both policies; no NVML mapping at connect or after a no-GPU read,
+scoped unload after each sample, and explicit release of resident context.
+The initial release telemetry benchmark had median 9.147 ms and max
+63.684 ms. Later debug live check showed initialization-dependent higher
+latency, including 170.749 ms on one first sample; do not claim every query
+finishes in under 20 ms. Cached samples avoid initialization.
+
+Reproduction (GPU must already be active, close existing ROGTUI, keep AC
+stable; the live TUI can apply an automatic power policy if AC changes):
+```sh
+cargo run --locked --example gpu_telemetry_bench
+ROGTUI_NVML_RESIDENT=1 cargo run --locked --example gpu_telemetry_bench
+python examples/ram_bench.py target/release/rogtui 15
+python examples/ram_bench.py target/release/rogtui 12 --resident
+```
+
+No new dependency, service, GPU mode or capture permission. ROG mock remains
+unchanged. 80 automated tests, strict Clippy, formatting and locked release
+build passed. Physical ROG hardware and physical active audio/ambient
+capture performance remain unqualified. Rust skills: engineering,
+performance/measurement-first, testing, FFI ownership and lifecycle.
+
+Final sustained live soak: 60 seconds of Dashboard polling (498 memory
+samples), followed by idle RGB and System views. Dashboard PSS
+min/median/max 8.38/8.46/29.03 MiB, RSS median 10.82 MiB, USS median
+8.41 MiB, CPU 1.665% of one core. Idle RGB and System median PSS
+8.50 MiB. The observed transient maximum confirms the reduction is in
+sustained memory, not peak allocation. Clean exit and unchanged hardware
+baseline verified. Installed candidate passed compatibility and mock-ROG
+checks. Rollback and evidence: `~/.local/state/rogtui-memory-opt-NDiPNJ/`.

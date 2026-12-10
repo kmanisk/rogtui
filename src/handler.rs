@@ -702,80 +702,109 @@ async fn adjust_power_field<B: Backend>(app: &mut AppState<B>, dir: i32) {
         0 => {
             request_profile_change(app, dir).await;
         }
-        1 => {
-            let options = [
-                None,
-                Some(PlatformProfile::Quiet),
-                Some(PlatformProfile::Balanced),
-                Some(PlatformProfile::Performance),
-            ];
-            let cur_idx = if !app.auto_ac {
-                0
+        1 | 2 => {
+            let ac = app.power_selected_field == 1;
+            let mut options = vec![None];
+            options.extend(
+                [
+                    PlatformProfile::Quiet,
+                    PlatformProfile::Balanced,
+                    PlatformProfile::Performance,
+                    PlatformProfile::Custom,
+                ]
+                .into_iter()
+                .filter(|p| app.profile_choices.contains(p))
+                .map(Some),
+            );
+            let current = if ac {
+                app.auto_ac.then_some(app.profile_ac)
             } else {
-                match app.profile_ac {
-                    PlatformProfile::Quiet => 1,
-                    PlatformProfile::Balanced => 2,
-                    PlatformProfile::Performance => 3,
-                    _ => 2,
-                }
+                app.auto_battery.then_some(app.profile_battery)
             };
-            let next_idx = ((cur_idx + dir + 4) % 4) as usize;
-            match options[next_idx] {
-                None => {
-                    let _ = app.backend.set_auto_ac(false).await;
-                    app.auto_ac = false;
-                    app.set_status("When plugged in: Off", false);
+            let Some(target) = crate::backend::capabilities::cycle_choice(&options, current, dir)
+            else {
+                return;
+            };
+            if current == target {
+                return;
+            }
+            // Set the desired profile first; if it fails, never enable a policy
+            // pointing at the old or unsupported profile.
+            let result = async {
+                if ac {
+                    if let Some(p) = target {
+                        app.backend.set_profile_ac(p).await?;
+                    }
+                    app.backend.set_auto_ac(target.is_some()).await?;
+                } else {
+                    if let Some(p) = target {
+                        app.backend.set_profile_battery(p).await?;
+                    }
+                    app.backend.set_auto_battery(target.is_some()).await?;
                 }
-                Some(p) => {
-                    let _ = app.backend.set_auto_ac(true).await;
-                    let _ = app.backend.set_profile_ac(p).await;
-                    app.auto_ac = true;
-                    app.profile_ac = p;
-                    app.set_status(format!("When plugged in: {}", p.as_str()), false);
+                Ok::<(), anyhow::Error>(())
+            }
+            .await;
+            // Read back both fields even after partial failure.
+            let (enabled, profile) = if ac {
+                (
+                    app.backend.get_auto_ac().await,
+                    app.backend.get_profile_ac().await,
+                )
+            } else {
+                (
+                    app.backend.get_auto_battery().await,
+                    app.backend.get_profile_battery().await,
+                )
+            };
+            if let Ok(v) = &enabled {
+                if ac {
+                    app.auto_ac = *v;
+                } else {
+                    app.auto_battery = *v;
                 }
             }
-        }
-        2 => {
-            let options = [
-                None,
-                Some(PlatformProfile::Quiet),
-                Some(PlatformProfile::Balanced),
-                Some(PlatformProfile::Performance),
-            ];
-            let cur_idx = if !app.auto_battery {
-                0
-            } else {
-                match app.profile_battery {
-                    PlatformProfile::Quiet => 1,
-                    PlatformProfile::Balanced => 2,
-                    PlatformProfile::Performance => 3,
-                    _ => 1,
+            if let Ok(v) = &profile {
+                if ac {
+                    app.profile_ac = *v;
+                } else {
+                    app.profile_battery = *v;
                 }
-            };
-            let next_idx = ((cur_idx + dir + 4) % 4) as usize;
-            match options[next_idx] {
-                None => {
-                    let _ = app.backend.set_auto_battery(false).await;
-                    app.auto_battery = false;
-                    app.set_status("On battery: Off", false);
+            }
+            let label = if ac { "When plugged in" } else { "On battery" };
+            match (result, enabled, profile) {
+                (Ok(()), Ok(on), Ok(p)) if on.then_some(p) == target => {
+                    app.set_status(
+                        format!("{label}: {}", target.map(|p| p.as_str()).unwrap_or("Off")),
+                        false,
+                    );
                 }
-                Some(p) => {
-                    let _ = app.backend.set_auto_battery(true).await;
-                    let _ = app.backend.set_profile_battery(p).await;
-                    app.auto_battery = true;
-                    app.profile_battery = p;
-                    app.set_status(format!("On battery: {}", p.as_str()), false);
-                }
+                (Err(e), _, _) => app.set_status(format!("{label}: update failed: {e}"), true),
+                _ => app.set_status(
+                    format!("{label}: hardware state could not be confirmed"),
+                    true,
+                ),
             }
         }
         3 => {
             let step = (dir * 5) as i16;
             let current = app.charge_limit as i16;
             let clamped = (current + step).clamp(20, 100) as u8;
-            if app.backend.set_charge_limit(clamped).await.is_ok() {
-                app.charge_limit = clamped;
-                app.sensors.battery_charge_limit = clamped;
-                app.set_status(format!("Charge limit set to {clamped}%"), false);
+            if clamped == app.charge_limit {
+                return;
+            }
+            let result = app.backend.set_charge_limit(clamped).await;
+            let readback = app.backend.get_charge_limit().await;
+            if let Ok(actual) = &readback {
+                app.charge_limit = *actual;
+                app.sensors.battery_charge_limit = *actual;
+            }
+            match (result, readback) {
+                (Ok(()), Ok(actual)) if actual == clamped => {
+                    app.set_status(format!("Charge limit set to {actual}%"), false)
+                }
+                (Err(e), _) => app.set_status(format!("Charge limit update failed: {e}"), true),
+                _ => app.set_status("Charge limit could not be confirmed", true),
             }
         }
         4 => {
@@ -1204,11 +1233,14 @@ async fn activate_software_mode<B: Backend>(
     effect: SoftwareEffect,
     status_msg: &str,
 ) {
+    if let Err(e) = app.backend.set_aura_mode(0).await {
+        app.set_status(format!("Cannot activate software effect: {e}"), true);
+        return;
+    }
     app.active_software_effect = effect;
     app.last_effect_color = None;
     app.aura_mode = 0;
     app.aura_data.mode = 0;
-    let _ = app.backend.set_aura_mode(0).await;
     app.apply_software_effect().await;
     let _ = crate::daemon::save_state(app);
     app.set_status(status_msg, false);
@@ -1226,6 +1258,9 @@ pub async fn cycle_aura_brightness<B: Backend>(app: &mut AppState<B>, dir: i32) 
         return;
     }
     if let Err(e) = app.backend.set_aura_brightness(b).await {
+        if let Ok(actual) = app.backend.get_aura_brightness().await {
+            app.aura_brightness = actual;
+        }
         app.set_status(format!("Brightness change failed: {e}"), true);
         return;
     }
@@ -1297,52 +1332,38 @@ pub async fn cycle_aura_mode<B: Backend>(app: &mut AppState<B>, dir: i32) {
         return;
     }
     if next_idx < 4 {
+        let (mode, label) = [
+            (0, "Static"),
+            (1, "Breathe"),
+            (2, "Rainbow Cycle"),
+            (10, "Pulse"),
+        ][next_idx];
+        if let Err(e) = app.backend.set_aura_mode(mode).await {
+            app.set_status(format!("Aura mode change failed: {e}"), true);
+            return;
+        }
         app.audio_service.stop();
         app.ambient_service.stop();
+        app.active_software_effect = SoftwareEffect::None;
+        app.last_effect_color = None;
+        app.aura_mode = mode;
+        app.aura_data.mode = mode;
+        let result = if mode == 0 {
+            app.backend.write_volatile_rgb(app.aura_data.color1).await
+        } else {
+            app.backend.set_aura_mode_data(&app.aura_data).await
+        };
+        let _ = crate::daemon::save_state(app);
+        match result {
+            Ok(()) => app.set_status(format!("Aura Mode: {label}"), false),
+            Err(e) => app.set_status(
+                format!("Mode set to {label}; color update failed: {e}"),
+                true,
+            ),
+        }
+        return;
     }
     match next_idx {
-        0 => {
-            app.active_software_effect = SoftwareEffect::None;
-            app.last_effect_color = None;
-            app.aura_mode = 0;
-            app.aura_data.mode = 0;
-            let _ = app.backend.set_aura_mode(0).await;
-            if app.aura_brightness > 0 {
-                let _ = app.backend.write_volatile_rgb(app.aura_data.color1).await;
-            }
-            let _ = crate::daemon::save_state(app);
-            app.set_status("Aura Mode: Static", false);
-        }
-        1 => {
-            app.active_software_effect = SoftwareEffect::None;
-            app.last_effect_color = None;
-            app.aura_mode = 1;
-            app.aura_data.mode = 1;
-            let _ = app.backend.set_aura_mode(1).await;
-            let _ = app.backend.set_aura_mode_data(&app.aura_data).await;
-            let _ = crate::daemon::save_state(app);
-            app.set_status("Aura Mode: Breathe", false);
-        }
-        2 => {
-            app.active_software_effect = SoftwareEffect::None;
-            app.last_effect_color = None;
-            app.aura_mode = 2;
-            app.aura_data.mode = 2;
-            let _ = app.backend.set_aura_mode(2).await;
-            let _ = app.backend.set_aura_mode_data(&app.aura_data).await;
-            let _ = crate::daemon::save_state(app);
-            app.set_status("Aura Mode: Rainbow Cycle", false);
-        }
-        3 => {
-            app.active_software_effect = SoftwareEffect::None;
-            app.last_effect_color = None;
-            app.aura_mode = 10;
-            app.aura_data.mode = 10;
-            let _ = app.backend.set_aura_mode(10).await;
-            let _ = app.backend.set_aura_mode_data(&app.aura_data).await;
-            let _ = crate::daemon::save_state(app);
-            app.set_status("Aura Mode: Pulse", false);
-        }
         4 => {
             activate_software_mode(
                 app,
@@ -1616,45 +1637,39 @@ async fn adjust_aura_field<B: Backend>(app: &mut AppState<B>, dir: i32) {
                 let _ = app.backend.set_aura_mode_data(&app.aura_data).await;
             }
         }
-        9 => {
-            app.aura_power.boot = !app.aura_power.boot;
-            let state = if app.aura_power.boot {
-                "enabled"
-            } else {
-                "disabled"
+        9..=12 => {
+            let mut power = app.aura_power;
+            let (label, value) = match app.aura_selected_field {
+                9 => ("Boot", &mut power.boot),
+                10 => ("Awake", &mut power.awake),
+                11 => ("Sleep", &mut power.sleep),
+                _ => ("Shutdown", &mut power.shutdown),
             };
-            app.set_status(format!("Boot backlight {state}"), false);
-            let _ = app.backend.set_aura_power(&app.aura_power).await;
-        }
-        10 => {
-            app.aura_power.awake = !app.aura_power.awake;
-            let state = if app.aura_power.awake {
-                "enabled"
-            } else {
-                "disabled"
-            };
-            app.set_status(format!("Awake backlight {state}"), false);
-            let _ = app.backend.set_aura_power(&app.aura_power).await;
-        }
-        11 => {
-            app.aura_power.sleep = !app.aura_power.sleep;
-            let state = if app.aura_power.sleep {
-                "enabled"
-            } else {
-                "disabled"
-            };
-            app.set_status(format!("Sleep backlight {state}"), false);
-            let _ = app.backend.set_aura_power(&app.aura_power).await;
-        }
-        12 => {
-            app.aura_power.shutdown = !app.aura_power.shutdown;
-            let state = if app.aura_power.shutdown {
-                "enabled"
-            } else {
-                "disabled"
-            };
-            app.set_status(format!("Shutdown backlight {state}"), false);
-            let _ = app.backend.set_aura_power(&app.aura_power).await;
+            *value = !*value;
+            let expected = *value;
+            let result = app.backend.set_aura_power(&power).await;
+            let observed = app.backend.get_aura_power().await;
+            if let Ok(actual) = &observed {
+                app.aura_power = *actual;
+            }
+            match (result, observed) {
+                (Ok(()), Ok(actual))
+                    if [actual.boot, actual.awake, actual.sleep, actual.shutdown]
+                        == [power.boot, power.awake, power.sleep, power.shutdown] =>
+                {
+                    app.set_status(
+                        format!(
+                            "{label} backlight {}",
+                            if expected { "enabled" } else { "disabled" }
+                        ),
+                        false,
+                    )
+                }
+                (Err(e), _) => {
+                    app.set_status(format!("{label} backlight update failed: {e}"), true)
+                }
+                _ => app.set_status(format!("{label} backlight could not be confirmed"), true),
+            }
         }
         _ => {}
     }

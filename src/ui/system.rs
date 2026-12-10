@@ -163,13 +163,13 @@ pub fn detect_ram() -> String {
                 if parts.len() >= 2 {
                     if let Ok(kb) = parts[1].parse::<u64>() {
                         let gb = (kb as f64) / (1024.0 * 1024.0);
-                        return format!("{gb:.1} GiB (16 GB)");
+                        return format!("{gb:.1} GiB");
                     }
                 }
             }
         }
     }
-    "16 GB".to_string()
+    "Unknown".to_string()
 }
 
 pub fn detect_nvidia_driver() -> String {
@@ -180,7 +180,7 @@ pub fn detect_nvidia_driver() -> String {
             }
         }
     }
-    "615.78.08".to_string()
+    "Unavailable".to_string()
 }
 
 pub fn detect_os() -> String {
@@ -192,7 +192,7 @@ pub fn detect_os() -> String {
             }
         }
     }
-    "CachyOS Linux (x86_64)".to_string()
+    "Unknown".to_string()
 }
 
 pub fn format_gpu_mode(mode: GpuMode) -> &'static str {
@@ -203,7 +203,7 @@ pub fn format_gpu_mode(mode: GpuMode) -> &'static str {
         GpuMode::Integrated => "Integrated",
         GpuMode::Vfio => "VFIO",
         GpuMode::AsusEgpu => "eGPU",
-        _ => "Dedicated GPU",
+        _ => "Unknown",
     }
 }
 
@@ -217,6 +217,36 @@ pub fn available_system_rows<B: Backend>(app: &AppState<B>) -> Vec<usize> {
     }
     rows.push(2);
     rows
+}
+
+struct SystemInfo {
+    model: String,
+    cpu: String,
+    memory: String,
+    driver: String,
+    os: String,
+    kernel: String,
+    display: String,
+    bios: String,
+}
+impl SystemInfo {
+    fn collect() -> Self {
+        Self {
+            model: detect_model(),
+            cpu: detect_cpu(),
+            memory: detect_ram(),
+            driver: detect_nvidia_driver(),
+            os: detect_os(),
+            kernel: detect_kernel(),
+            display: detect_display(),
+            bios: detect_bios(),
+        }
+    }
+}
+
+fn system_info() -> &'static SystemInfo {
+    static INFO: std::sync::OnceLock<SystemInfo> = std::sync::OnceLock::new();
+    INFO.get_or_init(SystemInfo::collect)
 }
 
 pub fn render_system<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
@@ -314,19 +344,24 @@ pub fn render_system<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
     // -------------------------------------------------------------------------
     lines.push(section_rule("About", width, theme));
 
-    let health_pct = app.sensors.battery_health_percent.unwrap_or(98);
+    let info = system_info();
+    let gpu = if app.sensors.dgpu_name.is_empty() {
+        "Unknown graphics device"
+    } else {
+        &app.sensors.dgpu_name
+    };
     let mut about_items = vec![
-        ("Model", detect_model()),
-        ("Processor", detect_cpu()),
-        ("Graphics", detect_gpu()),
+        ("Model", info.model.clone()),
+        ("Processor", info.cpu.clone()),
+        ("Graphics", gpu.to_string()),
     ];
     if area.height >= 20 {
-        about_items.push(("Memory", detect_ram()));
-        about_items.push(("NVIDIA Driver", detect_nvidia_driver()));
+        about_items.push(("Memory", info.memory.clone()));
+        about_items.push(("NVIDIA Driver", info.driver.clone()));
     }
-    about_items.push(("OS", detect_os()));
+    about_items.push(("OS", info.os.clone()));
     if area.height >= 20 {
-        about_items.push(("Kernel", detect_kernel()));
+        about_items.push(("Kernel", info.kernel.clone()));
     }
     if area.height >= 26 {
         about_items.push(("Architecture", detect_arch().to_string()));
@@ -335,10 +370,16 @@ pub fn render_system<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
         about_items.push(("Platform Driver", detect_platform_driver().to_string()));
         about_items.push(("Session", detect_session().to_string()));
     }
-    about_items.push(("Display", detect_display()));
+    about_items.push(("Display", info.display.clone()));
     if area.height >= 20 {
-        about_items.push(("Battery Health", format!("{health_pct}%")));
-        about_items.push(("BIOS", detect_bios()));
+        about_items.push((
+            "Battery Health",
+            app.sensors
+                .battery_health_percent
+                .map(|p| format!("{p}%"))
+                .unwrap_or_else(|| "Unknown".into()),
+        ));
+        about_items.push(("BIOS", info.bios.clone()));
     }
     about_items.push(("ROGTUI", format!("v{}", env!("CARGO_PKG_VERSION"))));
 

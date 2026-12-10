@@ -44,7 +44,7 @@
 - **Ambient Screen Sync:** Matches keyboard colors to your active desktop window or wallpaper via Wayland.
 - **Dynamic Desktop Theme Sync:** Smart palette detection synchronizes your keyboard with your active desktop theme and terminal accent colors.
 - **Background Daemon:** Keep software RGB effects running smoothly in the background even after exiting (`rogtui-close` / `rogtui --daemon`).
-- **Slash LED Controls:** Automatically detected on supported Zephyrus models.
+- **ROG Lid Lighting (experimental):** AniMe Matrix and Slash controls are discovered through asusd. Implemented, but not tested on real ROG hardware. Use `rogtui --mock-rog` to test without hardware.
 - **Interactive Color Picker:** 24-bit RGB/HSV color picker modal (`c`) and direct hex entry (`#`).
 
 ### Live Telemetry Dashboard
@@ -223,6 +223,23 @@ Software RGB animations, reactive microphone meters, and ambient screen sync can
 - `supergfxd` v5.2.7+ (for GPU switching)
 
 ---
+
+## GPU telemetry memory policy
+
+By default, GPU telemetry loads NVIDIA NVML only for a needed sample and releases
+it afterwards. Cached samples retain the existing three-second refresh interval.
+The library is not initialized for capability discovery or non-GPU telemetry.
+
+For lower sampling overhead while actively monitoring, use:
+
+```sh
+ROGTUI_NVML_RESIDENT=1 rogtui
+```
+
+This optional policy retains NVML while GPU measurements are required and releases
+it when leaving GPU-monitoring views. It does not add a daemon or alter GPU mode.
+See [performance measurements](docs/telemetry-performance.md) for the RAM/CPU
+trade-off on the tested TUF F16.
 
 ## Documentation
 

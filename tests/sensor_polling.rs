@@ -70,3 +70,18 @@ fn only_active_animated_effects_use_fast_ui_polling() {
         assert_eq!(effect.ui_poll_interval(3), Duration::from_millis(expected));
     }
 }
+
+#[test]
+fn only_gpu_consumers_request_expensive_metrics() {
+    use ActiveTab::*;
+    use SoftwareEffect::*;
+    for tab in [Dashboard, Power, FanCurves, Aura, System] {
+        for effect in std::iter::once(None).chain(SoftwareEffect::all_custom().iter().copied()) {
+            assert!(tab.needs_gpu_metrics(effect, true));
+            assert_eq!(
+                tab.needs_gpu_metrics(effect, false),
+                matches!(tab, Dashboard | FanCurves) || effect == Heatmap
+            );
+        }
+    }
+}

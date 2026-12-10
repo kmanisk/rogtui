@@ -548,9 +548,13 @@ async fn app_loop<B: backend::Backend>(
                     app.is_logging_metrics,
                 );
 
+                let gpu_metrics = app.current_tab.needs_gpu_metrics(app.active_software_effect, app.is_logging_metrics);
+                if !gpu_metrics {
+                    app.backend.release_gpu_telemetry();
+                }
                 let mut did_refresh_sensors = false;
                 if needs_sensors && now.duration_since(last_sensor_time) >= Duration::from_millis(1000) {
-                    app.refresh_sensors().await;
+                    app.refresh_sensors_with_gpu(gpu_metrics).await;
                     last_sensor_time = now;
                     did_refresh_sensors = true;
                     if app.is_logging_metrics {

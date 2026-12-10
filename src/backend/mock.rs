@@ -33,6 +33,7 @@ struct MockState {
 pub struct MockBackend {
     state: Mutex<MockState>,
     capabilities: Mutex<super::capabilities::HardwareCapabilities>,
+    fail_next_write: Mutex<Option<&'static str>>,
 }
 
 impl Default for MockBackend {
@@ -42,6 +43,20 @@ impl Default for MockBackend {
 }
 
 impl MockBackend {
+    /// Inject a single failure without touching real hardware.
+    pub fn fail_next_write(&self, operation: &'static str) {
+        *self.fail_next_write.lock().unwrap() = Some(operation);
+    }
+
+    fn check_write(&self, operation: &'static str) -> anyhow::Result<()> {
+        let mut failure = self.fail_next_write.lock().unwrap();
+        if *failure == Some(operation) {
+            *failure = None;
+            anyhow::bail!("Injected {operation} failure");
+        }
+        Ok(())
+    }
+
     pub fn with_capabilities(capabilities: super::capabilities::HardwareCapabilities) -> Self {
         let backend = Self::new();
         *backend.capabilities.lock().unwrap() = capabilities;
@@ -175,6 +190,7 @@ impl MockBackend {
 
         Self {
             capabilities: Mutex::new(super::capabilities::HardwareCapabilities::mock()),
+            fail_next_write: Mutex::new(None),
             state: Mutex::new(MockState {
                 platform_profile: PlatformProfile::Balanced,
                 profile_ac: PlatformProfile::Performance,
@@ -215,6 +231,7 @@ impl Backend for MockBackend {
     }
 
     async fn set_platform_profile(&self, profile: PlatformProfile) -> anyhow::Result<()> {
+        self.check_write("set_platform_profile")?;
         let mut lock = self.state.lock().unwrap();
         lock.platform_profile = profile;
         Ok(())
@@ -245,6 +262,7 @@ impl Backend for MockBackend {
     }
 
     async fn set_profile_ac(&self, profile: PlatformProfile) -> anyhow::Result<()> {
+        self.check_write("set_profile_ac")?;
         let mut lock = self.state.lock().unwrap();
         lock.profile_ac = profile;
         Ok(())
@@ -256,6 +274,7 @@ impl Backend for MockBackend {
     }
 
     async fn set_profile_battery(&self, profile: PlatformProfile) -> anyhow::Result<()> {
+        self.check_write("set_profile_battery")?;
         let mut lock = self.state.lock().unwrap();
         lock.profile_battery = profile;
         Ok(())
@@ -267,6 +286,7 @@ impl Backend for MockBackend {
     }
 
     async fn set_auto_ac(&self, enabled: bool) -> anyhow::Result<()> {
+        self.check_write("set_auto_ac")?;
         let mut lock = self.state.lock().unwrap();
         lock.auto_ac = enabled;
         Ok(())
@@ -278,6 +298,7 @@ impl Backend for MockBackend {
     }
 
     async fn set_auto_battery(&self, enabled: bool) -> anyhow::Result<()> {
+        self.check_write("set_auto_battery")?;
         let mut lock = self.state.lock().unwrap();
         lock.auto_battery = enabled;
         Ok(())
@@ -289,6 +310,7 @@ impl Backend for MockBackend {
     }
 
     async fn set_charge_limit(&self, limit: u8) -> anyhow::Result<()> {
+        self.check_write("set_charge_limit")?;
         let mut lock = self.state.lock().unwrap();
         lock.charge_limit = limit;
         lock.sensors.battery_charge_limit = limit;
@@ -385,6 +407,7 @@ impl Backend for MockBackend {
     }
 
     async fn set_aura_brightness(&self, level: u32) -> anyhow::Result<()> {
+        self.check_write("set_aura_brightness")?;
         let mut lock = self.state.lock().unwrap();
         lock.aura_brightness = level;
         Ok(())
@@ -396,6 +419,7 @@ impl Backend for MockBackend {
     }
 
     async fn set_aura_mode(&self, mode: u32) -> anyhow::Result<()> {
+        self.check_write("set_aura_mode")?;
         let mut lock = self.state.lock().unwrap();
         lock.aura_mode = mode;
         lock.aura_data.mode = mode;
@@ -420,6 +444,7 @@ impl Backend for MockBackend {
     }
 
     async fn set_aura_power(&self, power: &AuraPowerState) -> anyhow::Result<()> {
+        self.check_write("set_aura_power")?;
         let mut lock = self.state.lock().unwrap();
         lock.aura_power = *power;
         Ok(())

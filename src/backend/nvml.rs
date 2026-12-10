@@ -1,4 +1,4 @@
-use std::ffi::{c_int, c_uint, c_void};
+use std::ffi::{c_char, c_int, c_uint, c_void, CString};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -16,16 +16,17 @@ struct NvmlUtilization {
 
 struct NvmlFunctions {
     handle: *mut c_void,
-    _init: unsafe extern "C" fn() -> NvmlReturn,
     shutdown: unsafe extern "C" fn() -> NvmlReturn,
-    get_handle_by_index: unsafe extern "C" fn(c_uint, *mut NvmlDevice) -> NvmlReturn,
+    get_handle_by_pci_bus_id: unsafe extern "C" fn(*const c_char, *mut NvmlDevice) -> NvmlReturn,
     get_temp: unsafe extern "C" fn(NvmlDevice, c_uint, *mut c_uint) -> NvmlReturn,
     get_utilization: unsafe extern "C" fn(NvmlDevice, *mut NvmlUtilization) -> NvmlReturn,
     get_power_usage: Option<unsafe extern "C" fn(NvmlDevice, *mut c_uint) -> NvmlReturn>,
 }
 
+// SAFETY: NVML supports calls from multiple threads. This handle is owned,
+// never aliased across readers, and all access and destruction are serialized
+// by NvmlReader's mutex. Device handles never escape an individual call.
 unsafe impl Send for NvmlFunctions {}
-unsafe impl Sync for NvmlFunctions {}
 
 impl Drop for NvmlFunctions {
     fn drop(&mut self) {
@@ -36,25 +37,59 @@ impl Drop for NvmlFunctions {
     }
 }
 
-type GpuMetricsCache = (Instant, Option<u32>, Option<u32>, Option<f32>);
+type GpuMetrics = (Option<u32>, Option<u32>, Option<f32>);
 
-pub struct NvmlReader {
-    funcs: Option<NvmlFunctions>,
-    last_query: Mutex<Option<GpuMetricsCache>>,
+#[derive(Default)]
+struct MetricsCache {
+    sample: Option<(Instant, String, GpuMetrics)>,
 }
 
-impl Default for NvmlReader {
-    fn default() -> Self {
-        Self::new()
+impl MetricsCache {
+    fn get_or_sample(&mut self, bus_id: &str, sample: impl FnOnce() -> GpuMetrics) -> GpuMetrics {
+        if let Some((at, id, metrics)) = &self.sample {
+            if id == bus_id && at.elapsed() < Duration::from_secs(3) {
+                return *metrics;
+            }
+        }
+        let metrics = sample();
+        self.sample = Some((Instant::now(), bus_id.to_owned(), metrics));
+        metrics
     }
+}
+
+#[derive(Default)]
+struct ReaderState {
+    cache: MetricsCache,
+    resident: Option<NvmlFunctions>,
+}
+
+/// By default retain only a small telemetry snapshot. On the measured RTX
+/// 5050, the initialized library adds ~25 MiB of PSS. The optional resident
+/// policy avoids repeated initialization during active monitoring.
+#[derive(Default)]
+pub struct NvmlReader {
+    state: Mutex<ReaderState>,
+    keep_resident: bool,
 }
 
 impl NvmlReader {
     pub fn new() -> Self {
-        let funcs = Self::load_library();
+        Self::default()
+    }
+
+    pub fn with_resident(keep_resident: bool) -> Self {
         Self {
-            funcs,
-            last_query: Mutex::new(None),
+            keep_resident,
+            ..Self::default()
+        }
+    }
+
+    /// Release a resident context and invalidate a cached sample when the GPU
+    /// is suspended or no GPU telemetry is requested.
+    pub fn release(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.resident = None;
+            state.cache.sample = None;
         }
     }
 
@@ -87,9 +122,9 @@ impl NvmlReader {
 
             let init = load_sym!(b"nvmlInit_v2\0", unsafe extern "C" fn() -> NvmlReturn);
             let shutdown = load_sym!(b"nvmlShutdown\0", unsafe extern "C" fn() -> NvmlReturn);
-            let get_handle_by_index = load_sym!(
-                b"nvmlDeviceGetHandleByIndex_v2\0",
-                unsafe extern "C" fn(c_uint, *mut NvmlDevice) -> NvmlReturn
+            let get_handle_by_pci_bus_id = load_sym!(
+                b"nvmlDeviceGetHandleByPciBusId_v2\0",
+                unsafe extern "C" fn(*const c_char, *mut NvmlDevice) -> NvmlReturn
             );
             let get_temp = load_sym!(
                 b"nvmlDeviceGetTemperature\0",
@@ -119,9 +154,8 @@ impl NvmlReader {
 
             Some(NvmlFunctions {
                 handle,
-                _init: init,
                 shutdown,
-                get_handle_by_index,
+                get_handle_by_pci_bus_id,
                 get_temp,
                 get_utilization,
                 get_power_usage,
@@ -129,24 +163,42 @@ impl NvmlReader {
         }
     }
 
-    pub fn query_gpu_metrics(&self) -> (Option<u32>, Option<u32>, Option<f32>) {
-        let funcs = match self.funcs.as_ref() {
-            Some(f) => f,
-            None => return (None, None, None),
+    pub fn query_gpu_metrics(&self, bus_id: &str) -> GpuMetrics {
+        let Ok(mut state) = self.state.lock() else {
+            return (None, None, None);
         };
-
-        // Cache for 3 seconds to keep polling at 2-5s intervals without spawning processes
-        let mut cache = self.last_query.lock().unwrap();
-        if let Some((ts, temp, util, power)) = *cache {
-            if ts.elapsed() < Duration::from_secs(3) {
-                return (temp, util, power);
+        let ReaderState { cache, resident } = &mut *state;
+        cache.get_or_sample(bus_id, || {
+            if self.keep_resident {
+                if resident.is_none() {
+                    *resident = Self::load_library();
+                }
+                let metrics = resident
+                    .as_ref()
+                    .map(|f| Self::sample(f, bus_id))
+                    .unwrap_or((None, None, None));
+                if metrics == (None, None, None) {
+                    *resident = None;
+                }
+                metrics
+            } else {
+                Self::load_library()
+                    .as_ref()
+                    .map(|f| Self::sample(f, bus_id))
+                    .unwrap_or((None, None, None))
             }
-        }
+        })
+    }
 
+    fn sample(funcs: &NvmlFunctions, bus_id: &str) -> GpuMetrics {
+        let Ok(id) = CString::new(bus_id) else {
+            return (None, None, None);
+        };
+        // The device handle is local to this call. The function table remains
+        // valid until after the final call, and the mutex serializes access.
         unsafe {
             let mut device: NvmlDevice = std::ptr::null_mut();
-            if (funcs.get_handle_by_index)(0, &mut device) != NVML_SUCCESS {
-                *cache = Some((Instant::now(), None, None, None));
+            if (funcs.get_handle_by_pci_bus_id)(id.as_ptr(), &mut device) != NVML_SUCCESS {
                 return (None, None, None);
             }
 
@@ -176,8 +228,41 @@ impl NvmlReader {
                 None
             };
 
-            *cache = Some((Instant::now(), temp_opt, util_opt, power_opt));
             (temp_opt, util_opt, power_opt)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_reuses_success_and_failure_and_distinguishes_devices() {
+        let mut c = MetricsCache::default();
+        let first = (Some(60), Some(5), Some(8.0));
+        assert_eq!(c.get_or_sample("0000:01:00.0", || first), first);
+        assert_eq!(
+            c.get_or_sample("0000:01:00.0", || panic!("cache miss")),
+            first
+        );
+        assert_eq!(
+            c.get_or_sample("0000:02:00.0", || (None, None, None)),
+            (None, None, None)
+        );
+        assert_eq!(
+            c.get_or_sample("0000:02:00.0", || panic!("failure must be cached")),
+            (None, None, None)
+        );
+        c.sample.as_mut().unwrap().0 = Instant::now() - Duration::from_secs(4);
+        assert_eq!(c.get_or_sample("0000:02:00.0", || first), first);
+    }
+
+    #[test]
+    fn construction_does_not_initialize_nvml() {
+        let reader = NvmlReader::new();
+        let state = reader.state.lock().unwrap();
+        assert!(state.cache.sample.is_none());
+        assert!(state.resident.is_none());
     }
 }

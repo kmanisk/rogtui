@@ -54,3 +54,39 @@ snapshot, not hotplug monitoring.
 Upstream API reference: https://github.com/OpenGamingCollective/asusctl/tree/main/rog-dbus/src
 and local 6.5.0 CLI help and introspection. The synthetic tests are not
 physical certification.
+
+## Hardware qualification status — reliability follow-up
+
+**Verified on the real ASUS TUF F16 (FX608JH, asusctl 6.5.0):**
+capability discovery and compatibility; actual profile switching Quiet/Balanced,
+charge limit 60% -> 65% -> 60%, and keyboard brightness Off -> Low -> Off.
+The backend write/readback paths were invoked directly with independent sysfs
+or D-Bus verification and restoration guards. Original Balanced profile,
+60% charge limit, AC connected, RGB mode 0 and brightness 0 verified after
+the tests. No fan-curve writes, GPU changes, lid writes or physical capture
+quality tests were performed.
+
+**Implemented, but not tested on real hardware:** ROG AniMe Matrix and Slash
+lid controls, and additional advertised native Aura modes. ROG-only lid controls
+are labeled experimental in the real UI. `--mock-rog` remains unchanged;
+simulated discovery, rendering, navigation and property editing are tested.
+Other asusd versions and laptop models are not physically qualified.
+
+**Not implemented:** multi-device selection, runtime capability hotplug,
+custom AniMe image/GIF playback, ScreenPad and XG Mobile controls. These
+are not claimed as working features. Do not guess writable properties or
+model support.
+
+Manual and configured AC/battery profile options use advertised choices;
+failed discovery does not invent supported profiles. Discrete platform,
+battery limit, keyboard brightness/mode and display toggle writes check
+actual readback. Power-policy and keyboard power-zone UI paths reconcile
+observed state on failure. Animated volatile RGB is not read back on every
+frame. Fault-injection coverage tests rejected and partially applied
+configuration writes; broader hardware write failure paths still need
+qualification.
+
+77 automated tests passed; strict Clippy, formatting, all-target check,
+locked release build, and actual TUF compatibility passed. A GitHub Actions
+workflow is provided for future automated checks; the local equivalent was
+run, but the hosted workflow has not run.

@@ -247,7 +247,10 @@ pub fn is_ac_online() -> bool {
 impl RealBackend {
     pub async fn connect() -> anyhow::Result<Self> {
         let conn = zbus::Connection::system().await?;
-        let platform = PlatformProxy::new(&conn).await?;
+        let platform = PlatformProxy::builder(&conn)
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()
+            .await?;
         let fan_curves = FanCurvesProxy::new(&conn).await?;
         let manager = zbus::fdo::ObjectManagerProxy::builder(&conn)
             .destination("xyz.ljones.Asusd")?
@@ -260,6 +263,7 @@ impl RealBackend {
             Some(
                 AuraProxy::builder(&conn)
                     .path(path.clone())?
+                    .cache_properties(zbus::proxy::CacheProperties::No)
                     .build()
                     .await?,
             )
@@ -269,7 +273,9 @@ impl RealBackend {
         let supergfx = SuperGfxProxy::new(&conn).await?;
         let armoury_nodes = capabilities.armoury_nodes.clone();
 
-        let nvml = crate::backend::nvml::NvmlReader::new();
+        let nvml = crate::backend::nvml::NvmlReader::with_resident(
+            std::env::var_os("ROGTUI_NVML_RESIDENT").as_deref() == Some(std::ffi::OsStr::new("1")),
+        );
 
         Ok(Self {
             conn,
@@ -334,6 +340,10 @@ impl super::Backend for RealBackend {
 
     async fn set_platform_profile(&self, profile: PlatformProfile) -> anyhow::Result<()> {
         self.platform.set_platform_profile(profile.to_u32()).await?;
+        anyhow::ensure!(
+            self.platform.platform_profile().await? == profile.to_u32(),
+            "Hardware readback mismatch: set_platform_profile"
+        );
         Ok(())
     }
 
@@ -360,6 +370,10 @@ impl super::Backend for RealBackend {
         self.platform
             .set_platform_profile_on_ac(profile.to_u32())
             .await?;
+        anyhow::ensure!(
+            self.platform.platform_profile_on_ac().await? == profile.to_u32(),
+            "Hardware readback mismatch: set_profile_ac"
+        );
         Ok(())
     }
 
@@ -372,6 +386,10 @@ impl super::Backend for RealBackend {
         self.platform
             .set_platform_profile_on_battery(profile.to_u32())
             .await?;
+        anyhow::ensure!(
+            self.platform.platform_profile_on_battery().await? == profile.to_u32(),
+            "Hardware readback mismatch: set_profile_battery"
+        );
         Ok(())
     }
 
@@ -383,6 +401,10 @@ impl super::Backend for RealBackend {
         self.platform
             .set_change_platform_profile_on_ac(enabled)
             .await?;
+        anyhow::ensure!(
+            self.platform.change_platform_profile_on_ac().await? == enabled,
+            "Hardware readback mismatch: set_auto_ac"
+        );
         Ok(())
     }
 
@@ -394,6 +416,10 @@ impl super::Backend for RealBackend {
         self.platform
             .set_change_platform_profile_on_battery(enabled)
             .await?;
+        anyhow::ensure!(
+            self.platform.change_platform_profile_on_battery().await? == enabled,
+            "Hardware readback mismatch: set_auto_battery"
+        );
         Ok(())
     }
 
@@ -405,6 +431,10 @@ impl super::Backend for RealBackend {
         self.platform
             .set_charge_control_end_threshold(limit)
             .await?;
+        anyhow::ensure!(
+            self.platform.charge_control_end_threshold().await? == limit,
+            "Hardware readback mismatch: set_charge_limit"
+        );
         Ok(())
     }
 
@@ -489,6 +519,10 @@ impl super::Backend for RealBackend {
             "Unsupported Aura brightness"
         );
         self.aura()?.set_brightness(level).await?;
+        anyhow::ensure!(
+            self.aura()?.brightness().await? == level,
+            "Hardware readback mismatch: set_aura_brightness"
+        );
         Ok(())
     }
 
@@ -502,6 +536,10 @@ impl super::Backend for RealBackend {
             "Unsupported Aura mode"
         );
         self.aura()?.set_led_mode(mode).await?;
+        anyhow::ensure!(
+            self.aura()?.led_mode().await? == mode,
+            "Hardware readback mismatch: set_aura_mode"
+        );
         Ok(())
     }
 
@@ -553,12 +591,7 @@ impl super::Backend for RealBackend {
                 shutdown,
             })
         } else {
-            Ok(AuraPowerState {
-                boot: true,
-                awake: true,
-                sleep: false,
-                shutdown: false,
-            })
+            anyhow::bail!("Keyboard power zone unavailable")
         }
     }
 
@@ -758,11 +791,18 @@ impl super::Backend for RealBackend {
         let path = format!("/xyz/ljones/asus_armoury/{node_name}");
         let proxy = AsusArmouryProxy::builder(&self.conn)
             .path(path)?
+            .cache_properties(zbus::proxy::CacheProperties::No)
             .build()
             .await?;
         proxy.set_current_value(value).await?;
         if node_name == "gpu_mux_mode" || node_name == "dgpu_disable" {
             let _ = proxy.apply_queued_gpu_value().await;
+        }
+        if matches!(node_name, "panel_overdrive" | "screen_auto_brightness") {
+            anyhow::ensure!(
+                proxy.current_value().await? == value,
+                "Display setting readback mismatch"
+            );
         }
         Ok(())
     }
@@ -782,6 +822,14 @@ impl super::Backend for RealBackend {
     }
 
     async fn read_sensors(&self) -> anyhow::Result<SensorData> {
+        self.read_sensors_with_gpu(true).await
+    }
+
+    fn release_gpu_telemetry(&self) {
+        self.nvml.release();
+    }
+
+    async fn read_sensors_with_gpu(&self, gpu_metrics: bool) -> anyhow::Result<SensorData> {
         let mut sensors = SensorData::default();
 
         // 1. Battery capacity & limit
@@ -1025,9 +1073,11 @@ impl super::Backend for RealBackend {
                             .get()
                             .cloned()
                             .unwrap_or_else(|| "NVIDIA GPU".into());
-                        if status_clean == "active" {
+                        if status_clean == "active" && gpu_metrics {
                             // Discrete GPU is active: safe to read without waking D3cold
-                            let (gpu_temp, gpu_util, gpu_power) = self.nvml.query_gpu_metrics();
+                            let bus_id = entry.file_name();
+                            let (gpu_temp, gpu_util, gpu_power) =
+                                self.nvml.query_gpu_metrics(&bus_id.to_string_lossy());
                             sensors.gpu_temp_c = gpu_temp;
                             sensors.gpu_usage_percent = gpu_util.map(|u| u as u8);
                             sensors.gpu_power_w = gpu_power;
@@ -1046,7 +1096,11 @@ impl super::Backend for RealBackend {
                                     sensors.dgpu_status = "Active (n/a)".to_string();
                                 }
                             }
+                        } else if status_clean == "active" {
+                            self.nvml.release();
+                            sensors.dgpu_status = "Active (telemetry not requested)".to_string();
                         } else if status_clean == "suspended" || status_clean == "d3cold" {
+                            self.nvml.release();
                             // Discrete GPU is in low-power D3cold: DO NOT wake it
                             sensors.gpu_temp_c = None;
                             sensors.gpu_usage_percent = Some(0);
@@ -1056,6 +1110,7 @@ impl super::Backend for RealBackend {
                             sensors.gpu_temp_c = None;
                             sensors.gpu_usage_percent = None;
                             sensors.gpu_power_w = None;
+                            self.nvml.release();
                             sensors.dgpu_status = format!("Power: {status_clean}");
                         }
                         break;
@@ -1064,6 +1119,7 @@ impl super::Backend for RealBackend {
             }
         }
         if !dgpu_found {
+            self.nvml.release();
             sensors.dgpu_status = "Not detected / Off".to_string();
             sensors.dgpu_power_state = "Off".to_string();
         }

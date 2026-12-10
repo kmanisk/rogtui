@@ -42,6 +42,14 @@ impl ActiveTab {
             }
     }
 
+    /// GPU metrics are only consumed by the dashboard, fan display, heatmap
+    /// and metrics log. CPU/battery effects need no NVML context.
+    pub fn needs_gpu_metrics(self, effect: SoftwareEffect, logging: bool) -> bool {
+        logging
+            || matches!(self, Self::Dashboard | Self::FanCurves)
+            || effect == SoftwareEffect::Heatmap
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             ActiveTab::Dashboard => "Dash",
@@ -816,6 +824,10 @@ pub struct AppState<B: Backend> {
 
 impl<B: Backend> AppState<B> {
     pub async fn new(backend: B) -> anyhow::Result<Self> {
+        Self::new_with_gpu_metrics(backend, true).await
+    }
+
+    pub async fn new_with_gpu_metrics(backend: B, gpu_metrics: bool) -> anyhow::Result<Self> {
         let platform_profile = backend
             .get_platform_profile()
             .await
@@ -823,13 +835,7 @@ impl<B: Backend> AppState<B> {
         let profile_choices = backend
             .get_platform_profile_choices()
             .await
-            .unwrap_or_else(|_| {
-                vec![
-                    PlatformProfile::Quiet,
-                    PlatformProfile::Balanced,
-                    PlatformProfile::Performance,
-                ]
-            });
+            .unwrap_or_default();
         let profile_ac = backend
             .get_profile_ac()
             .await
@@ -838,8 +844,10 @@ impl<B: Backend> AppState<B> {
             .get_profile_battery()
             .await
             .unwrap_or(PlatformProfile::Quiet);
-        let auto_ac = backend.get_auto_ac().await.unwrap_or(true);
-        let auto_battery = backend.get_auto_battery().await.unwrap_or(true);
+        let auto_ac =
+            backend.get_auto_ac().await.unwrap_or(false) && profile_choices.contains(&profile_ac);
+        let auto_battery = backend.get_auto_battery().await.unwrap_or(false)
+            && profile_choices.contains(&profile_battery);
         let charge_limit = backend.get_charge_limit().await.unwrap_or(60);
         let linked_epp = backend.get_linked_epp().await.unwrap_or(true);
         let disable_powerd_battery = backend
@@ -886,7 +894,10 @@ impl<B: Backend> AppState<B> {
         });
 
         let armoury_attributes = backend.get_armoury_attributes().await.unwrap_or_default();
-        let sensors = backend.read_sensors().await.unwrap_or_default();
+        let sensors = backend
+            .read_sensors_with_gpu(gpu_metrics)
+            .await
+            .unwrap_or_default();
 
         let mut cpu_temp_history = VecDeque::with_capacity(60);
         let mut gpu_temp_history = VecDeque::with_capacity(60);
@@ -1224,7 +1235,9 @@ impl<B: Backend> AppState<B> {
             None
         };
         let mut changed = false;
-        if let Some(target) = target.filter(|target| *target != self.platform_profile) {
+        if let Some(target) = target.filter(|target| {
+            *target != self.platform_profile && self.profile_choices.contains(target)
+        }) {
             // Invalidate any pending fan write confirmation tied to the old profile.
             self.confirm_modal = None;
             self.apply_platform_profile(target).await;
@@ -1303,7 +1316,11 @@ impl<B: Backend> AppState<B> {
     }
 
     pub async fn refresh_sensors(&mut self) {
-        if let Ok(s) = self.backend.read_sensors().await {
+        self.refresh_sensors_with_gpu(true).await;
+    }
+
+    pub async fn refresh_sensors_with_gpu(&mut self, gpu_metrics: bool) {
+        if let Ok(s) = self.backend.read_sensors_with_gpu(gpu_metrics).await {
             if let Some(c) = s.cpu_temp_c {
                 self.cpu_temp_history.push_back(c as u64);
                 if self.cpu_temp_history.len() > 60 {

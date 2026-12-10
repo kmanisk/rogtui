@@ -573,7 +573,15 @@ pub fn render_aura<B: Backend>(f: &mut Frame, app: &AppState<B>, area: Rect) {
     let mut selected_line = None;
     if !app.capabilities.lid_controls.is_empty() {
         lines.push(Line::from(""));
-        lines.push(section_rule("Lid Lighting", width, theme));
+        lines.push(section_rule(
+            if app.backend.persists_user_state() {
+                "Lid Lighting (experimental)"
+            } else {
+                "Lid Lighting"
+            },
+            width,
+            theme,
+        ));
         for (i, control) in app.capabilities.lid_controls.iter().enumerate() {
             let selected = app.aura_selected_field == i + 13;
             if selected {

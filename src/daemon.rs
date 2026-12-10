@@ -7,6 +7,7 @@ use std::time::Duration;
 use crate::app::AppState;
 use crate::backend::real::RealBackend;
 use crate::backend::types::{RgbColor, SoftwareEffect};
+use crate::backend::Backend;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RgbDaemonState {
@@ -185,7 +186,8 @@ pub async fn run_daemon() -> Result<()> {
     fs::write(get_pid_file_path(), my_pid.to_string())?;
 
     let backend = RealBackend::connect().await?;
-    let mut app = AppState::new(backend).await?;
+    let mut app =
+        AppState::new_with_gpu_metrics(backend, state.effect == SoftwareEffect::Heatmap).await?;
 
     app.active_software_effect = state.effect;
     app.aura_mode = state.aura_mode;
@@ -264,9 +266,11 @@ pub async fn run_daemon() -> Result<()> {
                 }
                 let now = std::time::Instant::now();
                 let needs_sensors = app.active_software_effect.needs_sensor_refresh();
+                let gpu_metrics = app.active_software_effect == SoftwareEffect::Heatmap;
+                if !gpu_metrics { app.backend.release_gpu_telemetry(); }
 
                 if needs_sensors && now.duration_since(last_sensor_time) >= Duration::from_millis(1000) {
-                    app.refresh_sensors().await;
+                    app.refresh_sensors_with_gpu(gpu_metrics).await;
                     last_sensor_time = now;
                 }
 

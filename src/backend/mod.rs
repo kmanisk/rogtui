@@ -124,6 +124,16 @@ pub trait Backend: Send + Sync + 'static {
 
     fn read_sensors(&self) -> impl Future<Output = anyhow::Result<SensorData>> + Send;
 
+    /// A backend may omit expensive GPU telemetry when not required.
+    fn read_sensors_with_gpu(
+        &self,
+        _gpu_metrics: bool,
+    ) -> impl Future<Output = anyhow::Result<SensorData>> + Send {
+        self.read_sensors()
+    }
+
+    fn release_gpu_telemetry(&self) {}
+
     fn hardware_capabilities(
         &self,
     ) -> impl Future<Output = anyhow::Result<capabilities::HardwareCapabilities>> + Send {
