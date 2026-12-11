@@ -1,6 +1,6 @@
 # Maintainer: Kumar Manisk <mathewmanisk699@gmail.com>
 pkgname=rogtui-git
-pkgver=0.1.5.r0.g$(git rev-parse --short HEAD 2>/dev/null || echo "0000000")
+pkgver=0.1.6.r0.g$(git rev-parse --short HEAD 2>/dev/null || echo "0000000")
 pkgrel=1
 pkgdesc="Minimal, zero-overhead hardware control center for ASUS ROG and TUF gaming laptops"
 arch=('x86_64')
@@ -19,7 +19,7 @@ sha256sums=('SKIP')
 
 pkgver() {
     cd "$srcdir/$pkgname" 2>/dev/null || cd "$startdir"
-    printf "0.1.5.r%s.g%s" "$(git rev-list --count HEAD 2>/dev/null || echo 1)" "$(git rev-parse --short HEAD 2>/dev/null || echo "init")"
+    printf "0.1.6.r%s.g%s" "$(git rev-list --count HEAD 2>/dev/null || echo 1)" "$(git rev-parse --short HEAD 2>/dev/null || echo "init")"
 }
 
 build() {

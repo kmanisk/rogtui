@@ -539,6 +539,8 @@ pub fn render_footer<B: Backend>(f: &mut Frame, area: Rect, app: &AppState<B>, t
             ("Enter", "apply"),
             ("Esc", "cancel"),
         ]
+    } else if app.hex_input_buffer.is_some() {
+        vec![("Enter", "apply hex"), ("Esc", "cancel")]
     } else {
         match app.current_tab {
             ActiveTab::Dashboard => vec![
@@ -555,23 +557,7 @@ pub fn render_footer<B: Backend>(f: &mut Frame, area: Rect, app: &AppState<B>, t
                 ("f", "fan"),
                 ("w", "apply"),
             ],
-            ActiveTab::Aura => {
-                if app.aura_brightness == 0 {
-                    vec![
-                        ("b", "brightness on"),
-                        ("h/l", "adjust"),
-                        ("Tab", "next tab"),
-                    ]
-                } else {
-                    vec![
-                        ("m/M", "mode"),
-                        ("p/P", "preset"),
-                        ("b/B", "brightness"),
-                        ("c", "picker"),
-                        ("#", "hex"),
-                    ]
-                }
-            }
+            ActiveTab::Aura => crate::ui::aura::rgb_shortcuts(app),
             ActiveTab::System => {
                 let has_auto_bright = app.sensors.screen_auto_brightness.is_some();
                 let export_row_idx = if has_auto_bright { 2 } else { 1 };
@@ -726,7 +712,13 @@ pub fn render_confirm_modal(f: &mut Frame, prompt: &str, area: Rect, theme: &The
     f.render_widget(widget, popup_area);
 }
 
-pub fn render_help_overlay(f: &mut Frame, area: Rect, current_tab: ActiveTab, theme: &Theme) {
+pub fn render_help_overlay<B: Backend>(
+    f: &mut Frame,
+    area: Rect,
+    app: &AppState<B>,
+    theme: &Theme,
+) {
+    let current_tab = app.current_tab;
     let popup_area = centered_rect(65, 75, area);
     f.render_widget(Clear, popup_area);
 
@@ -751,10 +743,6 @@ pub fn render_help_overlay(f: &mut Frame, area: Rect, current_tab: ActiveTab, th
             Span::raw("Cycle to next / previous tab"),
         ]),
         Line::from(vec![
-            Span::styled("  p                : ", Style::default().fg(theme.warn)),
-            Span::raw("Quick cycle Platform Profile"),
-        ]),
-        Line::from(vec![
             Span::styled("  ?                : ", Style::default().fg(theme.warn)),
             Span::raw("Toggle this help overlay"),
         ]),
@@ -764,6 +752,13 @@ pub fn render_help_overlay(f: &mut Frame, area: Rect, current_tab: ActiveTab, th
         ]),
         Line::from(""),
     ];
+
+    if current_tab != ActiveTab::Aura {
+        help_lines.push(Line::from(vec![
+            Span::styled("  p                : ", Style::default().fg(theme.warn)),
+            Span::raw("Quick cycle Platform Profile"),
+        ]));
+    }
 
     match current_tab {
         ActiveTab::Dashboard => {
@@ -841,14 +836,15 @@ pub fn render_help_overlay(f: &mut Frame, area: Rect, current_tab: ActiveTab, th
                 Span::styled("  h / l or L/R     : ", Style::default().fg(theme.warn)),
                 Span::raw("Cycle lighting mode / adjust sliders"),
             ]));
-            help_lines.push(Line::from(vec![
-                Span::styled("  c                : ", Style::default().fg(theme.warn)),
-                Span::raw("Open 24-bit RGB Color Picker modal"),
-            ]));
-            help_lines.push(Line::from(vec![
-                Span::styled("  w                : ", Style::default().fg(theme.warn)),
-                Span::raw("Save current lighting parameters to firmware"),
-            ]));
+            for (key, action) in crate::ui::aura::rgb_shortcuts(app) {
+                if matches!(key, "j/k" | "h/l" | "Tab") {
+                    continue;
+                }
+                help_lines.push(Line::from(vec![
+                    Span::styled(format!("  {key:<17}: "), Style::default().fg(theme.warn)),
+                    Span::raw(action),
+                ]));
+            }
         }
         ActiveTab::System => {
             help_lines.push(Line::from(Span::styled(

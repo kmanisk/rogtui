@@ -77,7 +77,7 @@ pub fn render_ui<B: Backend>(f: &mut Frame, app: &AppState<B>) {
     render_footer(f, chunks[5], app, &app.theme);
 
     if app.show_help {
-        render_help_overlay(f, size, app.current_tab, &app.theme);
+        render_help_overlay(f, size, app, &app.theme);
     }
     if let Some((prompt, _)) = &app.confirm_modal {
         render_confirm_modal(f, prompt, size, &app.theme);

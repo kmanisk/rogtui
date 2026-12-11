@@ -52,6 +52,9 @@ pub fn get_color_presets() -> [(&'static str, RgbColor); 11] {
 }
 
 pub fn get_presets_for_app<B: Backend>(app: &AppState<B>) -> Vec<(&'static str, RgbColor)> {
+    if !supports_custom_color(app) {
+        return Vec::new();
+    }
     if app.active_software_effect == SoftwareEffect::None {
         get_static_color_presets().to_vec()
     } else {
@@ -126,6 +129,55 @@ pub fn supports_custom_color<B: Backend>(app: &AppState<B>) -> bool {
     }
 }
 
+/// Only advertise shortcuts whose target is available on the selected device/mode.
+pub fn rgb_shortcuts<B: Backend>(app: &AppState<B>) -> Vec<(&'static str, &'static str)> {
+    let mut keys = Vec::new();
+    if is_aura_field_supported(app, 1) {
+        keys.push(("m/M", "mode"));
+    }
+    if is_aura_field_supported(app, 2) {
+        keys.push(("p/P", "preset"));
+    }
+    if is_aura_field_supported(app, 0) {
+        keys.push(if app.aura_brightness == 0 {
+            ("b", "brightness on")
+        } else {
+            ("b/B", "brightness")
+        });
+    }
+    if supports_custom_color(app) {
+        keys.extend([("c", "picker"), ("#", "hex")]);
+    }
+    if keys.is_empty() || app.aura_brightness == 0 {
+        keys.extend([("j/k", "select"), ("h/l", "adjust"), ("Tab", "next tab")]);
+    }
+    keys
+}
+
+/// Discard editors that cannot apply to the current effect; never write the
+/// previous mode's preview color into a newly selected mode.
+pub fn normalize_rgb_controls<B: Backend>(app: &mut AppState<B>) {
+    if !supports_custom_color(app) {
+        app.show_color_picker_modal = false;
+        app.hex_input_buffer = None;
+    }
+    if app.show_color_picker_modal
+        && app.picker_target_slot == 2
+        && !is_aura_field_supported(app, 6)
+    {
+        app.show_color_picker_modal = false;
+    }
+    if !is_aura_field_supported(app, app.aura_selected_field) {
+        app.aura_selected_field = if is_aura_field_supported(app, 1) {
+            1
+        } else {
+            (0..13 + app.capabilities.lid_controls.len())
+                .find(|&field| is_aura_field_supported(app, field))
+                .unwrap_or(0)
+        };
+    }
+}
+
 pub fn is_aura_field_supported<B: Backend>(app: &AppState<B>, field: usize) -> bool {
     if field >= 13 {
         return field - 13 < app.capabilities.lid_controls.len();
@@ -143,16 +195,9 @@ pub fn is_aura_field_supported<B: Backend>(app: &AppState<B>, field: usize) -> b
         app.active_software_effect == SoftwareEffect::None && app.aura_mode == 1;
     let is_firmware_rainbow =
         app.active_software_effect == SoftwareEffect::None && app.aura_mode == 2;
-    let is_animated = mode_idx == 3
-        || mode_idx == 4
-        || mode_idx == 5
-        || mode_idx == 6
-        || mode_idx == 7
-        || mode_idx == 9
-        || is_firmware_breathe
-        || is_firmware_rainbow;
+    let is_animated = matches!(mode_idx, 3..=5) || is_firmware_breathe || is_firmware_rainbow;
     let is_voice_pulse = app.active_software_effect == SoftwareEffect::VoicePulse;
-    let has_direction = mode_idx == 4 || is_firmware_rainbow;
+    let has_direction = matches!(mode_idx, 4 | 5) || is_firmware_rainbow;
     let is_custom_color =
         get_active_preset_name(app.aura_data.color1) == "Custom" || app.hex_input_buffer.is_some();
 

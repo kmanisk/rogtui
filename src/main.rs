@@ -130,6 +130,7 @@ async fn run_check() -> anyhow::Result<()> {
 }
 
 async fn run_aura_cli(subargs: &[String]) -> anyhow::Result<()> {
+    let _rgb_command = rogtui::daemon::lock_rgb_command().await?;
     let backend = match RealBackend::connect().await {
         Ok(b) => b,
         Err(e) => {
@@ -137,20 +138,13 @@ async fn run_aura_cli(subargs: &[String]) -> anyhow::Result<()> {
             std::process::exit(1);
         }
     };
-    let mut app = AppState::new(backend).await?;
-    if let Some(state) = rogtui::daemon::load_state() {
-        app.active_software_effect = state.effect;
-        app.aura_mode = state.aura_mode;
-        if app.aura_brightness > 0 {
-            app.aura_brightness = state.brightness;
-        }
-        app.aura_data.speed = state.speed;
-        app.aura_data.color1 = state.color1;
-        app.aura_data.color2 = state.color2;
-        app.voice_sensitivity = state.voice_sensitivity;
-        app.user_custom_color = state.color1 != rogtui::ui::aura::SENTINEL_DYNAMIC_THEME
-            && state.color1 != rogtui::ui::aura::SENTINEL_SPECTRUM_CYCLE;
-    }
+    let mut app = AppState::new_with_gpu_metrics(backend, false).await?;
+    anyhow::ensure!(
+        app.capabilities.aura_path.is_some(),
+        "No supported keyboard lighting device"
+    );
+    let saved = rogtui::daemon::load_state();
+    rogtui::daemon::reconcile_rgb(&mut app, saved.as_ref()).await?;
 
     let is_ui_active = rogtui::daemon::is_ui_running();
     let cmd = if subargs[0] == "aura" || subargs[0] == "rgb" {
@@ -160,81 +154,40 @@ async fn run_aura_cli(subargs: &[String]) -> anyhow::Result<()> {
     };
 
     match cmd {
-        "next-mode" | "next-effect" | "next" => {
-            rogtui::handler::cycle_aura_mode(&mut app, 1).await;
-            if !is_ui_active {
-                if app.active_software_effect != rogtui::backend::types::SoftwareEffect::None
-                    && app.aura_brightness > 0
-                {
-                    rogtui::daemon::spawn_daemon_process();
-                } else {
-                    let _ = rogtui::daemon::stop_daemon();
-                }
-            }
-        }
+        "next-mode" | "next-effect" | "next" => rogtui::handler::cycle_aura_mode(&mut app, 1).await,
         "prev-mode" | "prev-effect" | "prev" => {
-            rogtui::handler::cycle_aura_mode(&mut app, -1).await;
-            if !is_ui_active {
-                if app.active_software_effect != rogtui::backend::types::SoftwareEffect::None
-                    && app.aura_brightness > 0
-                {
-                    rogtui::daemon::spawn_daemon_process();
-                } else {
-                    let _ = rogtui::daemon::stop_daemon();
-                }
-            }
+            rogtui::handler::cycle_aura_mode(&mut app, -1).await
         }
-        "next-preset" => {
-            rogtui::handler::cycle_aura_preset(&mut app, 1).await;
-            if !is_ui_active
-                && app.active_software_effect != rogtui::backend::types::SoftwareEffect::None
-                && app.aura_brightness > 0
-            {
-                rogtui::daemon::spawn_daemon_process();
-            }
-        }
-        "prev-preset" => {
-            rogtui::handler::cycle_aura_preset(&mut app, -1).await;
-            if !is_ui_active
-                && app.active_software_effect != rogtui::backend::types::SoftwareEffect::None
-                && app.aura_brightness > 0
-            {
-                rogtui::daemon::spawn_daemon_process();
-            }
+        "next-preset" | "prev-preset" => {
+            anyhow::ensure!(
+                ui::aura::supports_custom_color(&app),
+                "Current RGB mode has no configurable color preset"
+            );
+            rogtui::handler::cycle_aura_preset(&mut app, if cmd == "next-preset" { 1 } else { -1 })
+                .await;
         }
         "toggle" | "toggle-rgb" => {
-            let next_b = if app.aura_brightness == 0 { 3 } else { 0 };
-            let dir = next_b as i32 - app.aura_brightness as i32;
-            rogtui::handler::cycle_aura_brightness(&mut app, dir).await;
-            if !is_ui_active {
-                if app.aura_brightness == 0 {
-                    let _ = rogtui::daemon::stop_daemon();
-                } else if app.active_software_effect != rogtui::backend::types::SoftwareEffect::None
-                {
-                    rogtui::daemon::spawn_daemon_process();
-                }
-            }
-        }
-        "brightness" => {
-            let dir = match subargs.get(2).map(|s| s.as_str()) {
-                Some("up") | Some("+") => 1,
-                Some("down") | Some("-") => -1,
-                Some("off") | Some("0") => 0 - app.aura_brightness as i32,
-                Some("low") | Some("1") => 1 - app.aura_brightness as i32,
-                Some("med") | Some("2") => 2 - app.aura_brightness as i32,
-                Some("high") | Some("3") => 3 - app.aura_brightness as i32,
-                _ => 1,
+            let next_b = if app.aura_brightness == 0 {
+                app.capabilities
+                    .aura_brightness
+                    .iter()
+                    .copied()
+                    .max()
+                    .unwrap_or(0)
+            } else {
+                0
             };
-            rogtui::handler::cycle_aura_brightness(&mut app, dir).await;
-            if !is_ui_active {
-                if app.aura_brightness == 0 {
-                    let _ = rogtui::daemon::stop_daemon();
-                } else if app.active_software_effect != rogtui::backend::types::SoftwareEffect::None
-                {
-                    rogtui::daemon::spawn_daemon_process();
-                }
-            }
+            rogtui::handler::set_aura_brightness(&mut app, next_b).await;
         }
+        "brightness" => match subargs.get(2).map(|s| s.as_str()) {
+            Some("up" | "+") => rogtui::handler::cycle_aura_brightness(&mut app, 1).await,
+            Some("down" | "-") => rogtui::handler::cycle_aura_brightness(&mut app, -1).await,
+            Some("off" | "0") => rogtui::handler::set_aura_brightness(&mut app, 0).await,
+            Some("low" | "1") => rogtui::handler::set_aura_brightness(&mut app, 1).await,
+            Some("med" | "2") => rogtui::handler::set_aura_brightness(&mut app, 2).await,
+            Some("high" | "3") => rogtui::handler::set_aura_brightness(&mut app, 3).await,
+            _ => anyhow::bail!("Use brightness up/down or 0-3"),
+        },
         "status" => {
             let mode_name = match app.active_software_effect {
                 rogtui::backend::types::SoftwareEffect::None => match app.aura_mode {
@@ -245,12 +198,17 @@ async fn run_aura_cli(subargs: &[String]) -> anyhow::Result<()> {
                 },
                 e => e.label(),
             };
-            let preset_name = rogtui::ui::aura::get_active_preset_name(app.aura_data.color1);
+            let preset = if ui::aura::supports_custom_color(&app) {
+                format!(
+                    " | Preset = {}",
+                    ui::aura::get_active_preset_name(app.aura_data.color1)
+                )
+            } else {
+                String::new()
+            };
             let b_names = ["Off", "Low", "Med", "High"];
             let b_str = b_names[app.aura_brightness.clamp(0, 3) as usize];
-            println!(
-                "Aura Lighting: Mode = {mode_name} | Preset = {preset_name} | Brightness = {b_str}"
-            );
+            println!("Aura Lighting: Mode = {mode_name}{preset} | Brightness = {b_str}");
             return Ok(());
         }
         other => {
@@ -259,8 +217,23 @@ async fn run_aura_cli(subargs: &[String]) -> anyhow::Result<()> {
         }
     }
 
-    if let Some((msg, _, _)) = app.status_message {
+    if let Some((msg, error, _)) = &app.status_message {
+        if *error {
+            anyhow::bail!("{msg}");
+        }
         println!("[ok] {msg}");
+    }
+    // Also repair a stale saved brightness when a command is already at a
+    // boundary, and notify the running UI even for an external mode change.
+    rogtui::daemon::save_state(&app)?;
+    if !is_ui_active {
+        if app.active_software_effect != SoftwareEffect::None && app.aura_brightness > 0 {
+            if rogtui::daemon::is_daemon_running().is_none() {
+                rogtui::daemon::spawn_daemon_process();
+            }
+        } else {
+            let _ = rogtui::daemon::stop_daemon();
+        }
     }
     Ok(())
 }
@@ -427,21 +400,13 @@ async fn app_loop<B: backend::Backend>(
         app.theme = Theme::monochrome();
     }
 
-    // Restore persistent RGB effect and settings from saved state (whether daemon was running or not)
-    if let Some(state) = persistent.then(rogtui::daemon::load_state).flatten() {
-        app.active_software_effect = state.effect;
-        app.aura_mode = state.aura_mode;
-        if app.aura_brightness > 0 {
-            app.aura_brightness = state.brightness;
-        }
-        app.aura_data.speed = state.speed;
-        app.aura_data.color1 = state.color1;
-        app.aura_data.color2 = state.color2;
-        app.voice_sensitivity = state.voice_sensitivity;
-        app.user_custom_color = state.color1 != rogtui::ui::aura::SENTINEL_DYNAMIC_THEME
-            && state.color1 != rogtui::ui::aura::SENTINEL_SPECTRUM_CYCLE;
-        if app.aura_brightness == 0 && app.active_software_effect != SoftwareEffect::None {
-            app.saved_software_effect = Some(app.active_software_effect);
+    // Restore software intent only when compatible with real hardware.
+    let mut rgb_readable = true;
+    if persistent {
+        let saved = rogtui::daemon::load_state();
+        if let Err(e) = rogtui::daemon::reconcile_rgb(&mut app, saved.as_ref()).await {
+            rgb_readable = false;
+            app.set_status(format!("RGB readback unavailable: {e}"), true);
         }
     }
     if persistent && rogtui::daemon::is_daemon_running().is_some() {
@@ -455,6 +420,7 @@ async fn app_loop<B: backend::Backend>(
     let mut last_sensor_time = std::time::Instant::now();
     let mut last_effect_time = std::time::Instant::now() - Duration::from_secs(5);
     let mut last_draw_time = std::time::Instant::now() - Duration::from_secs(5);
+    let mut last_rgb_read = std::time::Instant::now();
     let mut last_known_state_mtime = persistent
         .then(rogtui::daemon::get_state_file_mtime)
         .flatten();
@@ -467,10 +433,36 @@ async fn app_loop<B: backend::Backend>(
             maybe_event = event_reader.next() => {
                 match maybe_event {
                     Some(Ok(Event::Key(key))) => {
-                        handler::handle_key_event(&mut app, key).await;
+                        // Serialize RGB edits with external shortcut commands.
+                        let rgb_edit = persistent && app.current_tab == ActiveTab::Aura;
+                        let guard = if rgb_edit {
+                            match rogtui::daemon::lock_rgb_command().await {
+                                Ok(guard) => Some(guard),
+                                Err(e) => {
+                                    app.set_status(format!("RGB sync: {e}"), true);
+                                    terminal.draw(|f| ui::render_ui(f, &app))?;
+                                    continue;
+                                }
+                            }
+                        } else { None };
                         if persistent {
-                            last_known_state_mtime = rogtui::daemon::get_state_file_mtime();
+                            let mtime = rogtui::daemon::get_state_file_mtime();
+                            if mtime != last_known_state_mtime || rgb_edit {
+                                let saved = if mtime != last_known_state_mtime { rogtui::daemon::load_state() } else { None };
+                                rgb_readable = rogtui::daemon::reconcile_rgb(&mut app, saved.as_ref()).await.is_ok();
+                                if rgb_readable {
+                                    last_known_state_mtime = mtime;
+                                    last_rgb_read = std::time::Instant::now();
+                                }
+                            }
                         }
+                        if !rgb_edit || rgb_readable || matches!(key.code, crossterm::event::KeyCode::Char('q') | crossterm::event::KeyCode::Esc) {
+                            handler::handle_key_event(&mut app, key).await;
+                            if app.current_tab == ActiveTab::Aura { ui::aura::normalize_rgb_controls(&mut app); }
+                        } else {
+                            app.set_status("RGB hardware readback unavailable", true);
+                        }
+                        drop(guard);
                         // Selecting a fast effect must not wait for an idle deadline.
                         next_tick = next_tick.min(tokio::time::Instant::now() + app.active_software_effect.ui_poll_interval(app.aura_brightness));
                         terminal.draw(|f| ui::render_ui(f, &app))?;
@@ -489,55 +481,25 @@ async fn app_loop<B: backend::Backend>(
                 let now = std::time::Instant::now();
                 let had_expired = app.clear_expired_messages();
 
-                // Hot reload external state if modified by CLI shortcut or external tool
+                // External hardware changes need not touch rgb_state.toml.
                 let mut did_sync_external_rgb = false;
-                if let Some(mtime) = persistent.then(rogtui::daemon::get_state_file_mtime).flatten() {
-                    let is_newer = match last_known_state_mtime {
-                        Some(last) => mtime > last,
-                        None => true,
-                    };
-                    if is_newer {
-                        if let Some(state) = rogtui::daemon::load_state() {
-                            last_known_state_mtime = Some(mtime);
-                            let changed = app.active_software_effect != state.effect
-                                || app.aura_mode != state.aura_mode
-                                || app.aura_brightness != state.brightness
-                                || app.aura_data.speed != state.speed
-                                || app.aura_data.color1 != state.color1
-                                || app.aura_data.color2 != state.color2
-                                || app.voice_sensitivity != state.voice_sensitivity;
-
-                            if changed {
-                                app.active_software_effect = state.effect;
-                                app.aura_mode = state.aura_mode;
-                                app.aura_brightness = state.brightness;
-                                app.aura_data.speed = state.speed;
-                                app.aura_data.color1 = state.color1;
-                                app.aura_data.color2 = state.color2;
-                                app.voice_sensitivity = state.voice_sensitivity;
-                                app.user_custom_color = state.color1 != rogtui::ui::aura::SENTINEL_DYNAMIC_THEME
-                                    && state.color1 != rogtui::ui::aura::SENTINEL_SPECTRUM_CYCLE;
-                                app.last_effect_color = None;
-                                if app.active_software_effect == SoftwareEffect::None || app.aura_brightness == 0 {
-                                    app.apply_software_effect().await;
-                                }
-
-                                if rogtui::daemon::is_daemon_running().is_some() {
-                                    let _ = rogtui::daemon::stop_daemon();
-                                }
-
-                                let mode_name = match app.active_software_effect {
-                                    SoftwareEffect::None => match app.aura_mode {
-                                        1 => "Breathe",
-                                        2 => "Rainbow",
-                                        10 => "Pulse",
-                                        _ => "Static",
-                                    },
-                                    e => e.label(),
-                                };
-                                let preset_name = rogtui::ui::aura::get_active_preset_name(app.aura_data.color1);
-                                app.set_status(format!("RGB Synced: {mode_name} ({preset_name})"), false);
-                                did_sync_external_rgb = true;
+                if persistent && app.capabilities.aura_path.is_some() {
+                    let mtime = rogtui::daemon::get_state_file_mtime();
+                    if mtime != last_known_state_mtime || now.duration_since(last_rgb_read) >= Duration::from_millis(500) {
+                        last_rgb_read = now;
+                        let saved = if mtime != last_known_state_mtime { rogtui::daemon::load_state() } else { None };
+                        match rogtui::daemon::reconcile_rgb(&mut app, saved.as_ref()).await {
+                            Ok(changed) => {
+                                rgb_readable = true;
+                                last_known_state_mtime = mtime;
+                                did_sync_external_rgb = changed;
+                            }
+                            Err(_) => {
+                                // Keep the last confirmed snapshot; do not
+                                // write stale software colors this tick.
+                                rgb_readable = false;
+                                app.audio_service.stop();
+                                app.ambient_service.stop();
                             }
                         }
                     }
@@ -567,7 +529,7 @@ async fn app_loop<B: backend::Backend>(
                     let reloaded = app.check_and_reload_system_theme();
                     let is_dynamic_active = app.active_software_effect == SoftwareEffect::ThemeSync
                         || app.aura_data.color1 == rogtui::ui::aura::SENTINEL_DYNAMIC_THEME;
-                    if reloaded && is_dynamic_active {
+                    if rgb_readable && reloaded && is_dynamic_active {
                         app.apply_software_effect().await;
                     }
                     reloaded
@@ -575,16 +537,10 @@ async fn app_loop<B: backend::Backend>(
                     false
                 };
 
-                let effect_interval = match app.active_software_effect {
-                    SoftwareEffect::VoicePulse | SoftwareEffect::AudioPulse | SoftwareEffect::AudioWave | SoftwareEffect::AmbientAudioSync => Duration::from_millis(50),
-                    SoftwareEffect::RainbowWave | SoftwareEffect::ColorCycle | SoftwareEffect::FireFlicker | SoftwareEffect::Clouds | SoftwareEffect::ThemeSync | SoftwareEffect::Strobe => Duration::from_millis(70),
-                    SoftwareEffect::AmbientLight => Duration::from_millis(100),
-                    SoftwareEffect::Heatmap | SoftwareEffect::GpuMode | SoftwareEffect::BatteryStatus | SoftwareEffect::CpuLoad => Duration::from_millis(1000),
-                    SoftwareEffect::None => Duration::from_millis(1000),
-                };
+                let effect_interval = app.active_software_effect.frame_interval();
 
                 let mut did_apply_effect = false;
-                if app.aura_brightness > 0 && app.active_software_effect != SoftwareEffect::None && now.duration_since(last_effect_time) >= effect_interval {
+                if rgb_readable && app.aura_brightness > 0 && app.active_software_effect != SoftwareEffect::None && (app.active_software_effect.is_animated() || now.duration_since(last_effect_time) >= effect_interval) {
                     app.apply_software_effect().await;
                     last_effect_time = now;
                     did_apply_effect = true;
@@ -603,14 +559,35 @@ async fn app_loop<B: backend::Backend>(
                     terminal.draw(|f| ui::render_ui(f, &app))?;
                     last_draw_time = now;
                 }
-                next_tick = tokio::time::Instant::now() + app.active_software_effect.ui_poll_interval(app.aura_brightness);
+                let interval = app.active_software_effect.ui_poll_interval(app.aura_brightness);
+                let deadline = next_tick + interval;
+                next_tick = if deadline > tokio::time::Instant::now() { deadline } else { tokio::time::Instant::now() + interval };
             }
         }
     }
 
-    // Always persist state so next launch restores user's selected mode and colors
-    let _ = rogtui::daemon::save_state(&app);
+    // Never persist a stale hardware snapshot over a recent shortcut.
+    if persistent {
+        if let Ok(_guard) = rogtui::daemon::lock_rgb_command().await {
+            let mtime = rogtui::daemon::get_state_file_mtime();
+            let saved = if mtime != last_known_state_mtime {
+                rogtui::daemon::load_state()
+            } else {
+                None
+            };
+            rgb_readable = rogtui::daemon::reconcile_rgb(&mut app, saved.as_ref())
+                .await
+                .is_ok();
+            if rgb_readable {
+                let _ = rogtui::daemon::save_state(&app);
+            }
+        } else {
+            rgb_readable = false;
+        }
+    }
 
     // Workers are dropped before run_app hands off to a headless daemon.
-    Ok(app.active_software_effect != SoftwareEffect::None && app.aura_brightness > 0)
+    Ok(rgb_readable
+        && app.active_software_effect != SoftwareEffect::None
+        && app.aura_brightness > 0)
 }

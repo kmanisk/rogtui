@@ -90,3 +90,72 @@ qualification.
 locked release build, and actual TUF compatibility passed. A GitHub Actions
 workflow is provided for future automated checks; the local equivalent was
 run, but the hosted workflow has not run.
+
+
+## RGB synchronization follow-up (2026-12-11)
+
+The TUF's hardware brightness was High (3) while its saved RGB state was Off
+(0). Both CLI and interactive startup incorrectly preferred the persisted
+brightness. The running UI previously watched only rgb_state.toml.
+
+Shared RGB reconciliation now reads the actual keyboard brightness and
+native mode, and observes native mode data without writing it back.
+Saved software effects are restored only when compatible with the firmware
+mode; saved brightness never overrides actual hardware. Static-mode
+volatile RGB is not fully readable from firmware, so its saved palette is
+retained when compatible. Native data changes are observed while running.
+Hardware reads occur every 500 ms or when a shortcut updates the state,
+subject to scheduling and D-Bus latency. Failed readback suppresses
+software-effect writes until a successful read. The daemon uses the same
+reconciliation and exits when brightness is Off or a native mode takes over.
+
+Brightness adjustments clamp to supported levels; absolute commands do
+not wrap. Changing brightness does not rewrite the native mode or colors.
+Atomic TOML replacement avoids partial reads; a bounded advisory lock
+serializes external shortcut commands and RGB-tab edits. CLI operations
+avoid unnecessary GPU telemetry. Existing Sway bindings are unchanged:
+XF86KbdBrightnessDown (Fn+F2), XF86KbdBrightnessUp (Fn+F3), and XF86Launch4
+(Fn+F4, next-mode). Shift+Aura still cycles presets.
+
+84 tests pass, including stale brightness, external hardware changes,
+sparse brightness levels, failure and native color readback. Real isolated
+terminal acceptance used the exact shortcut commands: High -> Med -> Low
+-> Off -> Low -> Med -> High, including bounded repeated presses, confirmed
+kernel/D-Bus values and the visible selection. Direct brightness and mode
+changes updated the UI without state file writes. Native Static -> Breathe
+via next-mode passed; three concurrent down commands reached Off. Clean
+exit saved the actual values. Original hardware brightness, native mode,
+mode data, Breathe preset and user state file were restored. Physical
+keypresses and additional ROG hardware were not tested; no hotkey remapping
+or compositor reload was required. Volatile effect colors cannot be read
+back exactly on every device.
+
+Rollback/evidence: `~/.local/state/rogtui-rgb-sync-5E1Ztg/`.
+
+
+## Context-sensitive RGB controls (2026-12-11)
+
+The RGB footer and help share the mode-specific shortcut inventory. Preset,
+picker and hex are available only when the effect consumes a configurable
+color. Native Static/Breathe/Pulse and software Voice Pulse/Audio Pulse/Strobe
+retain color controls. Audio Wave, Ambient, Theme Sync, built-in palette
+animations and telemetry effects have no manual preset controls. Off and
+keyboard-absent devices expose no unavailable color commands. Native modes
+beyond known supported modes remain conservative.
+
+Hidden controls cannot be activated through the keyboard or CLI preset command.
+CLI status omits irrelevant preset information. External mode changes close
+obsolete color editors; selection is reconciled to an available row. Speed
+controls are not offered for Fire/Clouds/Strobe whose implementations do not
+consume speed. Color Cycle exposes its existing direction setting. Software
+preset changes apply the actual effect rather than writing palette sentinels
+to the hardware.
+
+90 automated tests passed, including all software modes, known native modes,
+brightness Off, absent keyboard, modal reconciliation, footer and help renders.
+Strict Clippy, formatting, all-target check, locked release build and live
+read-only compatibility/mock checks passed. Previous capture cadence and
+hotkey sync preserved. User confirmed latency improved in use. No new physical
+effect-latency test in this UI-only pass. Existing running session is not
+interrupted; reopening ROGTUI loads the installed patch.
+Rollback/evidence: `~/.local/state/rogtui-contextual-rgb-dL85l6/`.

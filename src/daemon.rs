@@ -70,6 +70,39 @@ pub fn is_ui_running() -> bool {
     false
 }
 
+/// Serialize shortcut read-modify-write operations, without a resident service.
+pub async fn lock_rgb_command() -> Result<fs::File> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = get_state_dir();
+    fs::create_dir_all(&dir)?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(dir.join("rgb_command.lock"))?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        // SAFETY: file owns the valid descriptor until the guard is dropped.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(file);
+        }
+        let err = std::io::Error::last_os_error();
+        if err.kind() != std::io::ErrorKind::WouldBlock
+            && err.kind() != std::io::ErrorKind::Interrupted
+        {
+            return Err(err.into());
+        }
+        anyhow::ensure!(
+            tokio::time::Instant::now() < deadline,
+            "RGB command is busy"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 pub fn get_state_file_mtime() -> Option<std::time::SystemTime> {
     fs::metadata(get_state_file_path())
         .ok()
@@ -132,7 +165,25 @@ pub fn save_state_at<B: crate::backend::Backend>(
         fs::create_dir_all(dir)?;
     }
     let serialized = toml::to_string(&state).context("Failed to serialize RGB daemon state")?;
-    fs::write(path, serialized)?;
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let tmp = path.with_extension(format!(
+        "tmp.{}.{}",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)?;
+    let result = file
+        .write_all(serialized.as_bytes())
+        .and_then(|_| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result?;
     Ok(())
 }
 
@@ -146,6 +197,104 @@ pub fn load_state_at(path: &std::path::Path) -> Option<RgbDaemonState> {
     } else {
         None
     }
+}
+
+/// Reconcile the persisted software intent with the actual firmware state.
+/// Hardware brightness and native mode are authoritative; a saved software
+/// effect is meaningful only while its underlying firmware mode is Static.
+/// This is read-only with respect to hardware and never starts capture.
+pub async fn reconcile_rgb<B: Backend>(
+    app: &mut AppState<B>,
+    saved: Option<&RgbDaemonState>,
+) -> Result<bool> {
+    if app.capabilities.aura_path.is_none() {
+        return Ok(false);
+    }
+    let brightness = app.backend.get_aura_brightness().await?;
+    let mode = app.backend.get_aura_mode().await?;
+    let before = (
+        app.aura_brightness,
+        app.aura_mode,
+        app.active_software_effect,
+        app.aura_data.clone(),
+        app.voice_sensitivity,
+    );
+    let hardware_data = app
+        .backend
+        .get_aura_mode_data()
+        .await
+        .ok()
+        .filter(|d| d.mode == mode);
+    let data_changed = hardware_data
+        .as_ref()
+        .is_some_and(|d| Some(d) != app.observed_aura_data.as_ref());
+    if let Some(data) = &hardware_data {
+        app.observed_aura_data = Some(data.clone());
+    }
+    let mode_changed = mode != app.aura_mode;
+    app.aura_brightness = brightness;
+    app.aura_mode = mode;
+    app.aura_data.mode = mode;
+
+    let compatible =
+        saved.filter(|s| s.aura_mode == mode && (s.effect == SoftwareEffect::None || mode == 0));
+    if let Some(state) = compatible {
+        app.active_software_effect = state.effect;
+        app.voice_sensitivity = state.voice_sensitivity;
+        // Static software/volatile RGB colors may not be reflected in asusd.
+        if mode == 0 {
+            app.aura_data.speed = state.speed.clone();
+            app.aura_data.color1 = state.color1;
+            app.aura_data.color2 = state.color2;
+        } else if let Some(data) = hardware_data.clone() {
+            app.aura_data = data;
+        }
+    } else if mode_changed || saved.is_some() || mode != 0 {
+        app.active_software_effect = SoftwareEffect::None;
+        if let Some(data) = hardware_data.clone() {
+            app.aura_data = data;
+        }
+    } else if app.active_software_effect == SoftwareEffect::None && data_changed {
+        if let Some(data) = hardware_data {
+            app.aura_data = data;
+        }
+    }
+
+    app.user_custom_color = app.aura_data.color1 != crate::ui::aura::SENTINEL_DYNAMIC_THEME
+        && app.aura_data.color1 != crate::ui::aura::SENTINEL_SPECTRUM_CYCLE;
+    app.saved_software_effect =
+        if brightness == 0 && app.active_software_effect != SoftwareEffect::None {
+            Some(app.active_software_effect)
+        } else {
+            None
+        };
+    let changed = before
+        != (
+            app.aura_brightness,
+            app.aura_mode,
+            app.active_software_effect,
+            app.aura_data.clone(),
+            app.voice_sensitivity,
+        );
+    if changed {
+        if before.1 != app.aura_mode || before.2 != app.active_software_effect {
+            app.show_color_picker_modal = false;
+            app.hex_input_buffer = None;
+        }
+        app.last_effect_color = None;
+        if brightness == 0
+            || before.2 != app.active_software_effect
+            || app.active_software_effect == SoftwareEffect::None
+        {
+            app.audio_service.stop();
+            app.ambient_service.stop();
+        }
+        if brightness == 0 && (1..=8).contains(&app.aura_selected_field) {
+            app.aura_selected_field = 0;
+        }
+    }
+    crate::ui::aura::normalize_rgb_controls(app);
+    Ok(changed)
 }
 
 pub fn spawn_daemon_process() {
@@ -175,7 +324,7 @@ pub async fn run_daemon() -> Result<()> {
         None => return Ok(()),
     };
 
-    if state.effect == SoftwareEffect::None || state.brightness == 0 {
+    if state.effect == SoftwareEffect::None {
         return Ok(());
     }
 
@@ -189,40 +338,21 @@ pub async fn run_daemon() -> Result<()> {
     let mut app =
         AppState::new_with_gpu_metrics(backend, state.effect == SoftwareEffect::Heatmap).await?;
 
-    app.active_software_effect = state.effect;
-    app.aura_mode = state.aura_mode;
-    app.aura_brightness = state.brightness;
-    app.aura_data.speed = state.speed;
-    app.aura_data.color1 = state.color1;
-    app.aura_data.color2 = state.color2;
-    app.voice_sensitivity = state.voice_sensitivity;
-    app.user_custom_color = state.color1 != crate::ui::aura::SENTINEL_DYNAMIC_THEME
-        && state.color1 != crate::ui::aura::SENTINEL_SPECTRUM_CYCLE;
+    if let Err(e) = reconcile_rgb(&mut app, Some(&state)).await {
+        let _ = fs::remove_file(get_pid_file_path());
+        return Err(e);
+    }
+    if app.active_software_effect == SoftwareEffect::None || app.aura_brightness == 0 {
+        let _ = fs::remove_file(get_pid_file_path());
+        return Ok(());
+    }
 
-    let get_effect_interval = |effect: SoftwareEffect| match effect {
-        SoftwareEffect::VoicePulse
-        | SoftwareEffect::AudioPulse
-        | SoftwareEffect::AudioWave
-        | SoftwareEffect::AmbientAudioSync => Duration::from_millis(50),
-        SoftwareEffect::RainbowWave
-        | SoftwareEffect::ColorCycle
-        | SoftwareEffect::FireFlicker
-        | SoftwareEffect::Clouds
-        | SoftwareEffect::ThemeSync
-        | SoftwareEffect::Strobe => Duration::from_millis(70),
-        SoftwareEffect::AmbientLight => Duration::from_millis(100),
-        SoftwareEffect::Heatmap
-        | SoftwareEffect::GpuMode
-        | SoftwareEffect::BatteryStatus
-        | SoftwareEffect::CpuLoad => Duration::from_millis(1000),
-        SoftwareEffect::None => Duration::from_millis(1000),
-    };
-
-    let mut ticker = tokio::time::interval(get_effect_interval(app.active_software_effect));
+    let mut ticker = tokio::time::interval(app.active_software_effect.frame_interval());
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     let mut last_sensor_time = std::time::Instant::now() - Duration::from_secs(5);
     let mut last_state_mtime = get_state_file_mtime();
+    let mut last_rgb_read = std::time::Instant::now();
 
     use tokio::signal::unix::{signal, SignalKind};
     let mut sigterm = signal(SignalKind::terminate())?;
@@ -238,33 +368,25 @@ pub async fn run_daemon() -> Result<()> {
                     break;
                 }
 
-                // Hot reload external state if modified by CLI or shortcut
-                if let Some(mtime) = get_state_file_mtime() {
-                    if Some(mtime) != last_state_mtime {
-                        last_state_mtime = Some(mtime);
-                        if let Some(new_state) = load_state() {
-                            if new_state.effect == SoftwareEffect::None || new_state.brightness == 0 {
-                                break;
-                            }
-                            let effect_changed = new_state.effect != app.active_software_effect;
-                            app.active_software_effect = new_state.effect;
-                            app.aura_mode = new_state.aura_mode;
-                            app.aura_brightness = new_state.brightness;
-                            app.aura_data.speed = new_state.speed;
-                            app.aura_data.color1 = new_state.color1;
-                            app.aura_data.color2 = new_state.color2;
-                            app.voice_sensitivity = new_state.voice_sensitivity;
-                            app.user_custom_color = new_state.color1 != crate::ui::aura::SENTINEL_DYNAMIC_THEME
-                                && new_state.color1 != crate::ui::aura::SENTINEL_SPECTRUM_CYCLE;
-
-                            if effect_changed {
-                                ticker = tokio::time::interval(get_effect_interval(app.active_software_effect));
-                                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                            }
-                        }
+                // Read hardware on a bounded cadence, or immediately when
+                // a shortcut has atomically replaced the state file.
+                let now = std::time::Instant::now();
+                let mtime = get_state_file_mtime();
+                if mtime != last_state_mtime || now.duration_since(last_rgb_read) >= Duration::from_millis(500) {
+                    let saved = if mtime != last_state_mtime { load_state() } else { None };
+                    let effect = app.active_software_effect;
+                    last_rgb_read = now;
+                    if reconcile_rgb(&mut app, saved.as_ref()).await.is_err() {
+                        // Do not keep writing RGB when the hardware is unreadable.
+                        break;
+                    }
+                    last_state_mtime = mtime;
+                    if app.active_software_effect == SoftwareEffect::None || app.aura_brightness == 0 { break; }
+                    if effect != app.active_software_effect {
+                        ticker = tokio::time::interval(app.active_software_effect.frame_interval());
+                        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                     }
                 }
-                let now = std::time::Instant::now();
                 let needs_sensors = app.active_software_effect.needs_sensor_refresh();
                 let gpu_metrics = app.active_software_effect == SoftwareEffect::Heatmap;
                 if !gpu_metrics { app.backend.release_gpu_telemetry(); }

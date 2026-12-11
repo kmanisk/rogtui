@@ -84,13 +84,29 @@ impl SoftwareEffect {
         )
     }
 
+    /// A common effect cadence shared by interactive and headless execution.
+    pub fn frame_interval(self) -> std::time::Duration {
+        use std::time::Duration;
+        Duration::from_millis(match self {
+            Self::VoicePulse | Self::AudioPulse | Self::AudioWave | Self::AmbientAudioSync => 33,
+            Self::AmbientLight => 50,
+            Self::RainbowWave
+            | Self::ColorCycle
+            | Self::FireFlicker
+            | Self::Clouds
+            | Self::ThemeSync
+            | Self::Strobe => 70,
+            _ => 1000,
+        })
+    }
+
     /// Idle housekeeping does not need the animation polling cadence.
     pub fn ui_poll_interval(self, brightness: u32) -> std::time::Duration {
-        std::time::Duration::from_millis(if brightness > 0 && self.is_animated() {
-            50
+        if brightness > 0 && self.is_animated() {
+            self.frame_interval()
         } else {
-            250
-        })
+            std::time::Duration::from_millis(250)
+        }
     }
 
     pub fn is_fast_effect(self) -> bool {

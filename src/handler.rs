@@ -5,6 +5,11 @@ use crate::backend::types::{PlatformProfile, RgbColor, SoftwareEffect};
 use crate::backend::Backend;
 
 pub async fn handle_key_event<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
+    if app.current_tab == ActiveTab::Aura
+        && (app.show_color_picker_modal || app.hex_input_buffer.is_some())
+    {
+        crate::ui::aura::normalize_rgb_controls(app);
+    }
     // 1. If help overlay is visible, any escape/q/? closes it
     if app.show_help {
         if matches!(
@@ -1218,6 +1223,9 @@ async fn handle_aura<B: Backend>(app: &mut AppState<B>, key: KeyEvent) {
             adjust_aura_field(app, 1).await;
         }
         KeyCode::Char('w') => {
+            if !app.capabilities.keyboard_available() {
+                return;
+            }
             app.confirm_modal = Some((
                 "Save Aura lighting and power configuration to hardware firmware / BIOS?"
                     .to_string(),
@@ -1247,14 +1255,24 @@ async fn activate_software_mode<B: Backend>(
 }
 
 pub async fn cycle_aura_brightness<B: Backend>(app: &mut AppState<B>, dir: i32) {
-    let prev_b = app.aura_brightness;
-    let Some(b) =
-        crate::backend::capabilities::cycle_choice(&app.capabilities.aura_brightness, prev_b, dir)
-    else {
+    let mut choices = app.capabilities.aura_brightness.clone();
+    choices.sort_unstable();
+    choices.dedup();
+    let Some(index) = choices.iter().position(|&v| v == app.aura_brightness) else {
         return;
     };
-    // Brightness retains bounded, non-wrapping adjustment.
-    if (dir > 0 && b < prev_b) || (dir < 0 && b > prev_b) {
+    let next = (index as i64 + i64::from(dir)).clamp(0, choices.len() as i64 - 1) as usize;
+    set_aura_brightness(app, choices[next]).await;
+}
+
+/// Set an advertised absolute level without wrapping or rewriting native modes.
+pub async fn set_aura_brightness<B: Backend>(app: &mut AppState<B>, b: u32) {
+    let prev_b = app.aura_brightness;
+    if !app.capabilities.aura_brightness.contains(&b) {
+        app.set_status("Unsupported Aura brightness", true);
+        return;
+    }
+    if b == prev_b {
         return;
     }
     if let Err(e) = app.backend.set_aura_brightness(b).await {
@@ -1275,7 +1293,6 @@ pub async fn cycle_aura_brightness<B: Backend>(app: &mut AppState<B>, dir: i32) 
             app.saved_software_effect = Some(app.active_software_effect);
         }
         app.last_effect_color = None;
-        let _ = app.backend.write_volatile_rgb(RgbColor::new(0, 0, 0)).await;
     } else {
         if prev_b == 0 {
             if let Some(saved) = app.saved_software_effect.take() {
@@ -1283,19 +1300,19 @@ pub async fn cycle_aura_brightness<B: Backend>(app: &mut AppState<B>, dir: i32) 
             }
         }
         app.last_effect_color = None;
-        if app.active_software_effect == SoftwareEffect::None {
-            let _ = app.backend.set_aura_mode(app.aura_mode).await;
-            let _ = app.backend.set_aura_mode_data(&app.aura_data).await;
-            if app.aura_mode == 0 {
-                let _ = app.backend.write_volatile_rgb(app.aura_data.color1).await;
-            }
-        } else {
+        if app.active_software_effect != SoftwareEffect::None {
             app.apply_software_effect().await;
         }
     }
     let _ = crate::daemon::save_state(app);
     let b_names = ["Off", "Low", "Med", "High"];
-    app.set_status(format!("Aura Brightness: {}", b_names[b as usize]), false);
+    app.set_status(
+        format!(
+            "Aura Brightness: {}",
+            b_names.get(b as usize).unwrap_or(&"Unknown")
+        ),
+        false,
+    );
 }
 
 pub async fn cycle_aura_mode<B: Backend>(app: &mut AppState<B>, dir: i32) {
@@ -1493,6 +1510,9 @@ pub async fn cycle_aura_preset<B: Backend>(app: &mut AppState<B>, dir: i32) {
         return;
     }
     let presets = crate::ui::aura::get_presets_for_app(app);
+    if presets.is_empty() {
+        return;
+    }
     let cur_pos = presets
         .iter()
         .position(|(_, p)| *p == app.aura_data.color1)
@@ -1501,13 +1521,15 @@ pub async fn cycle_aura_preset<B: Backend>(app: &mut AppState<B>, dir: i32) {
     let next_pos = ((cur_pos as i32 + dir + count) % count) as usize;
     app.aura_data.color1 = presets[next_pos].1;
     app.user_custom_color = presets[next_pos].1 != crate::ui::aura::SENTINEL_DYNAMIC_THEME;
-    if app.aura_mode == 0 && app.aura_brightness > 0 {
+    if app.active_software_effect != SoftwareEffect::None {
+        // Do not write sentinel colors (1,1,1)/(2,2,2) to the keyboard.
+        app.last_effect_color = None;
+        app.apply_software_effect().await;
+    } else if app.aura_mode == 0 {
         let _ = app.backend.write_volatile_rgb(app.aura_data.color1).await;
-    } else if app.active_software_effect == SoftwareEffect::None && app.aura_brightness > 0 {
+    } else {
         let _ = app.backend.set_aura_mode_data(&app.aura_data).await;
         let _ = app.backend.set_aura_mode(app.aura_mode).await;
-    } else {
-        app.apply_software_effect().await;
     }
     let _ = crate::daemon::save_state(app);
     let preset_name = presets[next_pos].0;

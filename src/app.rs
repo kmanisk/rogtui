@@ -149,7 +149,8 @@ impl AudioCaptureService {
         let mut command = std::process::Command::new("parec");
         command.args([
             "--raw",
-            "--latency-msec=25",
+            "--latency-msec=15",
+            "--process-time-msec=10",
             "--channels=1",
             "--rate=8000",
             "--format=s16le",
@@ -191,7 +192,7 @@ impl AudioCaptureService {
             };
 
             use std::io::Read;
-            let mut buf = [0u8; 400]; // 200 samples (25ms) at 8000Hz 16-bit mono
+            let mut buf = [0u8; 160]; // 80 samples (10 ms), 8 kHz mono s16le
             let mut rolling_peak: f32 = if is_mic { 2500.0 } else { 800.0 };
             let mut decay_brightness: f32 = 0.0;
             let mut decay_bass: f32 = 0.0;
@@ -202,6 +203,7 @@ impl AudioCaptureService {
             let mut mid_filter_state: f32 = 0.0;
             let mut rolling_bass_avg: f32 = 300.0;
 
+            // Decay coefficients are normalized from 25 ms to 10 ms blocks.
             'capture: while running_clone.load(Ordering::Relaxed) {
                 let mut read_bytes = 0;
                 while read_bytes < buf.len() && running_clone.load(Ordering::Relaxed) {
@@ -266,13 +268,13 @@ impl AudioCaptureService {
                     let raw_ratio = if current_f <= speech_gate {
                         0.0
                     } else {
-                        let ceiling = (rolling_peak * 0.95)
+                        let ceiling = (rolling_peak * 0.9796917)
                             .max(current_f)
                             .max(speech_gate + 600.0);
                         rolling_peak = ceiling;
                         ((current_f - speech_gate) / (ceiling - speech_gate)).clamp(0.0, 1.0)
                     };
-                    decay_brightness = (decay_brightness * 0.70).max(raw_ratio);
+                    decay_brightness = (decay_brightness * 0.8670402).max(raw_ratio);
                     if decay_brightness < 0.02 {
                         decay_brightness = 0.0;
                     }
@@ -282,7 +284,7 @@ impl AudioCaptureService {
                     output_atomic.store(level, Ordering::Relaxed);
                 } else {
                     // Monitor audio: compute overall level, bass level, vocal/mid level, treble level, and beat drop punch
-                    let ceiling = (rolling_peak * 0.95).max(current_f).max(750.0);
+                    let ceiling = (rolling_peak * 0.9796917).max(current_f).max(750.0);
                     rolling_peak = ceiling;
                     let noise_floor = 40.0;
                     let raw_ratio = if current_f <= noise_floor {
@@ -290,7 +292,7 @@ impl AudioCaptureService {
                     } else {
                         ((current_f - noise_floor) / (ceiling - noise_floor)).clamp(0.0, 1.0)
                     };
-                    decay_brightness = (decay_brightness * 0.65).max(raw_ratio);
+                    decay_brightness = (decay_brightness * 0.8417268).max(raw_ratio);
                     if decay_brightness < 0.02 {
                         decay_brightness = 0.0;
                     }
@@ -306,7 +308,7 @@ impl AudioCaptureService {
                     } else {
                         ((max_bass_amp - 35.0) / (bass_ceiling - 35.0)).clamp(0.0, 1.0)
                     };
-                    decay_bass = (decay_bass * 0.60).max(raw_bass);
+                    decay_bass = (decay_bass * 0.8151931).max(raw_bass);
                     if decay_bass < 0.02 {
                         decay_bass = 0.0;
                     }
@@ -321,7 +323,7 @@ impl AudioCaptureService {
                     } else {
                         ((max_mid_amp - 35.0) / (mid_ceiling - 35.0)).clamp(0.0, 1.0)
                     };
-                    decay_mid = (decay_mid * 0.62).max(raw_mid);
+                    decay_mid = (decay_mid * 0.8259627).max(raw_mid);
                     if decay_mid < 0.02 {
                         decay_mid = 0.0;
                     }
@@ -334,14 +336,14 @@ impl AudioCaptureService {
                     } else {
                         1.0
                     };
-                    rolling_bass_avg = rolling_bass_avg * 0.90 + max_bass_amp * 0.10;
+                    rolling_bass_avg = rolling_bass_avg * 0.9587315 + max_bass_amp * 0.0412685;
 
                     let raw_punch = if bass_ratio > 1.25 && max_bass_amp > 200.0 {
                         (((bass_ratio - 1.20) / 1.4) * 100.0).clamp(0.0, 100.0)
                     } else {
                         0.0
                     };
-                    decay_punch = (decay_punch * 0.50).max(raw_punch);
+                    decay_punch = (decay_punch * 0.7578583).max(raw_punch);
                     if decay_punch < 2.0 {
                         decay_punch = 0.0;
                     }
@@ -357,7 +359,7 @@ impl AudioCaptureService {
                     } else {
                         ((max_treble_amp - 25.0) / (treble_ceiling - 25.0)).clamp(0.0, 1.0)
                     };
-                    decay_treble = (decay_treble * 0.55).max(raw_treble);
+                    decay_treble = (decay_treble * 0.7873048).max(raw_treble);
                     if decay_treble < 0.02 {
                         decay_treble = 0.0;
                     }
@@ -587,6 +589,7 @@ impl AmbientCaptureService {
     }
 
     fn start_with_command(&mut self, mut command: std::process::Command) {
+        self.stop();
         self.running.store(true, Ordering::Relaxed);
         let capture = self.capture.clone();
         let running_clone = self.running.clone();
@@ -597,17 +600,20 @@ impl AmbientCaptureService {
             let mut frame = Vec::with_capacity(16 * 1024);
 
             while running_clone.load(Ordering::Relaxed) {
+                let started = Instant::now();
+                let mut valid_frame = false;
                 if capture
                     .read_frame(&running_clone, &mut command, &mut frame)
                     .is_ok()
                 {
                     if let Some(raw_avg) = parse_ppm_dominant(&frame) {
+                        valid_frame = true;
                         // G-Helper UpSaturation (+0.3)
                         let saturated = up_saturation(raw_avg, 0.3);
-                        // G-Helper exponential smooth (0.65)
+                        // Keep 35% of the previous frame for quicker scene changes.
                         let final_color = match smoothed {
                             Some(prev) => {
-                                let s = smooth_color(saturated, prev, 0.65);
+                                let s = smooth_color(saturated, prev, 0.35);
                                 smoothed = Some(s);
                                 s
                             }
@@ -622,7 +628,17 @@ impl AmbientCaptureService {
                     }
                 }
 
-                std::thread::park_timeout(std::time::Duration::from_millis(160));
+                // Bound expensive screenshot duty cycle; use a fixed target
+                // period on fast systems, and back off if capture is costly.
+                let elapsed = started.elapsed();
+                let delay = ambient_capture_delay(elapsed, valid_frame);
+                if !valid_frame {
+                    if let Ok(mut lock) = color_arc.lock() {
+                        *lock = None;
+                    }
+                    smoothed = None;
+                }
+                std::thread::park_timeout(delay);
             }
         });
 
@@ -636,6 +652,9 @@ impl AmbientCaptureService {
             h.thread().unpark();
             let _ = h.join();
         }
+        if let Ok(mut color) = self.latest_color.lock() {
+            *color = None;
+        }
     }
 
     pub fn get_color(&self) -> Option<RgbColor> {
@@ -647,6 +666,17 @@ impl Drop for AmbientCaptureService {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// At most 1/3 capture duty cycle, with a 140 ms minimum frame period.
+fn ambient_capture_delay(elapsed: std::time::Duration, valid: bool) -> std::time::Duration {
+    use std::time::Duration;
+    if !valid {
+        return Duration::from_secs(1);
+    }
+    Duration::from_millis(140)
+        .saturating_sub(elapsed)
+        .max(elapsed.saturating_mul(2))
 }
 
 fn parse_ppm_dominant(data: &[u8]) -> Option<RgbColor> {
@@ -752,6 +782,7 @@ pub struct AppState<B: Backend> {
     pub aura_brightness: u32,
     pub aura_mode: u32,
     pub aura_data: AuraModeData,
+    pub(crate) observed_aura_data: Option<AuraModeData>,
     pub aura_power: AuraPowerState,
     pub aura_selected_field: usize,
     pub hex_input_buffer: Option<String>,
@@ -963,6 +994,7 @@ impl<B: Backend> AppState<B> {
             fan_selected_col: 0,
             aura_brightness,
             aura_mode,
+            observed_aura_data: Some(aura_data.clone()),
             aura_data,
             aura_power,
             aura_selected_field: 0,
@@ -1023,6 +1055,12 @@ impl<B: Backend> AppState<B> {
     }
 
     pub fn open_color_picker(&mut self, slot: usize) {
+        if !crate::ui::aura::supports_custom_color(self)
+            || !(1..=2).contains(&slot)
+            || (slot == 2 && !crate::ui::aura::is_aura_field_supported(self, 6))
+        {
+            return;
+        }
         self.show_color_picker_modal = true;
         self.picker_target_slot = slot;
         self.picker_slider_idx = 0;
@@ -1619,7 +1657,7 @@ impl<B: Backend> AppState<B> {
 
         let c = if self.aura_data.color1 == crate::ui::aura::SENTINEL_SPECTRUM_CYCLE {
             let hue_step = 1.0 + (level as f32) * 0.40;
-            self.spectrum_pulse_hue = (self.spectrum_pulse_hue + hue_step) % 360.0;
+            self.spectrum_pulse_hue = (self.spectrum_pulse_hue + hue_step * 0.66) % 360.0;
             RgbColor::from_hsv(self.spectrum_pulse_hue, 100.0, 100.0)
         } else if self.aura_data.color1 == crate::ui::aura::SENTINEL_DYNAMIC_THEME
             || (self.aura_data.color1.r == 0
@@ -1699,7 +1737,7 @@ impl<B: Backend> AppState<B> {
         if self.aura_data.color1 == crate::ui::aura::SENTINEL_SPECTRUM_CYCLE {
             // Explosive color advancement on drops and high energy hits:
             let hue_step = 1.0 + (level_f * 1.5) + (bass_f * 2.8) + (mid_f * 1.2) + (punch_f * 8.0);
-            self.spectrum_pulse_hue = (self.spectrum_pulse_hue + hue_step) % 360.0;
+            self.spectrum_pulse_hue = (self.spectrum_pulse_hue + hue_step * 0.66) % 360.0;
 
             // Vocal clarity + bass saturation + treble brilliance
             let sat = (88.0 + (bass_f * 12.0) - (mid_f * 4.0)).clamp(75.0, 100.0);
@@ -1767,9 +1805,9 @@ impl<B: Backend> AppState<B> {
 
         let raw_level = level as f32;
         let alpha_level = if raw_level > self.audio_level_smooth {
-            0.35
+            0.48
         } else {
-            0.12
+            0.081
         };
         self.audio_level_smooth =
             self.audio_level_smooth * (1.0 - alpha_level) + raw_level * alpha_level;
@@ -1806,9 +1844,9 @@ impl<B: Backend> AppState<B> {
 
         // Fast attack on drops and distinct frequency surges, smooth musical glide on transitions
         let alpha_hue = if punch > 20 || bass_w > 0.60 || treble_w > 0.60 {
-            0.28
+            0.36
         } else {
-            0.16
+            0.109
         };
         let diff = (target_hue - self.audio_wave_hue + 180.0).rem_euclid(360.0) - 180.0;
         self.audio_wave_hue = (self.audio_wave_hue + diff * alpha_hue).rem_euclid(360.0);
@@ -1831,7 +1869,7 @@ impl<B: Backend> AppState<B> {
     }
 
     /// Ambient Light: Real-time screen ambient sync on Wayland (ported from G-Helper).
-    /// Uses grim with crop "0,400 1920x770", saturation boost +0.3, and smooth factor 0.65.
+    /// Uses a bounded grim capture cadence, saturation boost +0.3, and 0.35 previous-frame retention.
     pub fn compute_ambient_color(&mut self) -> RgbColor {
         if self.backend.allows_live_capture() {
             self.ambient_service.start();
@@ -1928,6 +1966,7 @@ impl<B: Backend> AppState<B> {
             SoftwareEffect::AmbientLight | SoftwareEffect::AmbientAudioSync
         ) {
             self.ambient_service.stop();
+            self.last_ambient_color = None;
         }
 
         let color = match self.active_software_effect {
@@ -2153,6 +2192,47 @@ mod capture_worker_tests {
         let started = Instant::now();
         worker.stop();
         assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(worker.get_color(), None);
+    }
+
+    #[test]
+    fn ambient_capture_cadence_bounds_expensive_work_and_failed_retries() {
+        assert_eq!(
+            ambient_capture_delay(Duration::from_millis(10), true),
+            Duration::from_millis(130)
+        );
+        assert_eq!(
+            ambient_capture_delay(Duration::from_millis(80), true),
+            Duration::from_millis(160)
+        );
+        assert_eq!(
+            ambient_capture_delay(Duration::from_millis(200), true),
+            Duration::from_millis(400)
+        );
+        assert_eq!(
+            ambient_capture_delay(Duration::ZERO, false),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            smooth_color(RgbColor::new(200, 200, 200), RgbColor::new(0, 0, 0), 0.35),
+            RgbColor::new(130, 130, 130)
+        );
+    }
+
+    #[test]
+    fn microphone_processes_a_single_ten_ms_pcm_block() {
+        let mut worker = AudioCaptureService::new();
+        // Exactly 80 s16le samples, followed by a blocked producer. This
+        // would never produce a meter reading with the former 400-byte block.
+        let mut command = Command::new("sh");
+        command.args([
+            "-c",
+            r#"i=0; while [ "$i" -lt 80 ]; do printf '\377\177'; i=$((i+1)); done; exec sleep 30"#,
+        ]);
+        worker.start_with_command("fixture", command);
+        wait_for(|| worker.get_raw_mic_level() > 0 && worker.get_mic_level() > 0);
+        worker.stop();
+        assert_eq!(worker.get_mic_level(), 0);
     }
 
     #[test]

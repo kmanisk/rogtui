@@ -325,3 +325,60 @@ min/median/max 8.38/8.46/29.03 MiB, RSS median 10.82 MiB, USS median
 sustained memory, not peak allocation. Clean exit and unchanged hardware
 baseline verified. Installed candidate passed compatibility and mock-ROG
 checks. Rollback and evidence: `~/.local/state/rogtui-memory-opt-NDiPNJ/`.
+
+## Reactive RGB capture latency (2026-12-11)
+
+Voice Pulse, Audio Pulse, Audio Wave and Ambient Audio Sync use 10 ms
+PCM analysis blocks (80 samples, 8 kHz s16le mono) instead of 25 ms.
+parec requests 15 ms latency and 10 ms processing time instead of 25 ms
+latency. Preserve the sample rate and normalize decay/AGC coefficients
+for the shorter block duration. Audio Wave attack is more responsive,
+and spectrum hue increments are normalized for the new frame cadence.
+Both interactive and headless modes share a 33 ms audio-reactive target
+interval (previously 50 ms). Ambient Light targets 50 ms application
+updates (previously 100 ms), but only writes changed colors.
+Interactive scheduling advances deadlines without adding the processing
+time to every frame and skips missed deadlines. Other animated modes
+use their existing 70 ms effect interval directly. Slow telemetry
+effects retain their one-second cadence and idle housekeeping stays
+250 ms.
+
+Live aggregate monitor timing probe on the TUF (two sequential 2.5 s
+runs, no playback injected, no audio content saved):
+- 25 ms requested latency / 25 ms block: first block 42.76 ms,
+  median inter-block delivery 21.36 ms, max 42.89 ms, 100 blocks.
+- 15 ms latency / 10 ms process request / 10 ms block: first block
+  30.84 ms, median inter-block delivery 10.70 ms, max 21.88 ms,
+  247 blocks.
+These are capture delivery timings, not acoustic-to-LED latency.
+Server/driver buffering can differ from requested latency.
+
+Eight actual grim captures using the original crop and downscale:
+median wall 81.07 ms, max 134.73 ms, median child CPU 71.12 ms.
+Repeated screenshot processes dominate screen-sync cost. Retain the crop
+and scale, but schedule against a 140 ms minimum period with at least
+twice the preceding capture duration spent sleeping (nominal <= 1/3
+capture duty cycle). On this probe's median, the new period is ~243 ms,
+similar to the old ~241 ms capture-plus-160ms-sleep period. This is a
+work bound, not a measured CPU reduction or a claim of faster capture.
+Failed captures back off for one second, and stale worker color is
+cleared. Previous-frame retention is reduced from 65% to 35%:
+new frame contributes 65% instead of 35%, improving scene-change
+response without increasing screenshot frequency on the measured host.
+Actual screen-to-LED latency and gaming frame-rate impact remain untested.
+
+Production worker probe (examples/reactive_capture_probe.rs, actual
+default monitor and Wayland output; no RGB writes, audio/image files,
+or content output): both workers running for four seconds, first valid
+ambient color in 60 ms, both stop calls completed in <1 ms at recorded
+millisecond resolution. Synthetic 10 ms microphone PCM test, ambient
+cadence/backoff, smoothing, stale-color cleanup and previous worker
+lifecycle tests passed. 86 tests, strict Clippy, fmt, all-target check,
+release build and compatibility passed. Preserve previous hotkey
+synchronization changes. No audio routing, capture permissions, dependency,
+service or hardware configuration change. No physical mic-to-light
+or screen-to-light latency measurement, active-effect CPU/RAM A/B,
+or long-duration capture soak. Local installed candidate only.
+
+Rollback and raw aggregate timing logs:
+`~/.local/state/rogtui-reactive-kaxjZd/`.

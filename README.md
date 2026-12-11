@@ -147,7 +147,9 @@ You do not need to open the TUI to control keyboard lighting, presets, or effect
 ### Background Daemon & Live State Synchronization
 
 - **Autonomous Daemon Management:** If an active software effect (such as Audio Pulse, Audio Wave, Ambient Audio Sync, Rainbow Wave, or Thermal Heatmap) is selected, `rogtui` automatically manages the background daemon (`rogtui --daemon`). When cycling back to a hardware effect (Static, Breathe, Rainbow), the daemon automatically yields and terminates.
-- **Bidirectional Live Synchronization:** If `rogtui` is currently running on your screen, triggering external keybindings or CLI subcommands immediately hot-reloads the active TUI in real-time on the next polling tick (50 ms for active animated effects, 250 ms otherwise) without restarting the app or dropping state.
+- **Bidirectional Live Synchronization:** Hardware brightness and native Aura mode are authoritative. Shortcut commands and TUI edits share an atomic state file and serialized read-modify-write operations. A running TUI imports shortcut changes on its next tick and polls actual hardware on a 500 ms cadence. Compatible saved software effects are preserved, paused at brightness Off, and resumed when brightness increases. Native mode changes discard incompatible software effects. No new resident service is required.
+
+**Context-sensitive RGB controls:** Preset, picker and hex commands are shown only for color-configurable modes. Automatic spectrum, screen, theme and telemetry effects do not expose manual palette controls. The footer and help reflect the selected mode and supported device controls.
 
 ### Window Manager Keybinding Recipes
 
